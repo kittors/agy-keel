@@ -11,7 +11,7 @@ import {
   exportConfigBundle,
   parseImportedConfigBundle
 } from '../../lib/core/config.mjs';
-import { createSharedCdpHub } from '../../lib/core/cdp-hub.mjs';
+import { buildPluginSidecarBaseUrl, createSharedCdpHub } from '../../lib/core/cdp-hub.mjs';
 import { destroyHttpAgents } from '../../lib/core/http-client.mjs';
 import {
   createDirectCdpLauncher,
@@ -83,7 +83,8 @@ function sendJson(res, status, data) {
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
-    'Access-Control-Allow-Origin': '*'
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Private-Network': 'true'
   });
   res.end(body);
 }
@@ -174,8 +175,6 @@ export async function startKeelMicrokernel({
     }
   });
 
-  await registry.reconcile(configStore.get());
-
   const preloadJs = findSidecarPreloadJs();
 
   const server = createServer(async (req, res) => {
@@ -186,7 +185,8 @@ export async function startKeelMicrokernel({
         res.writeHead(204, {
           'Access-Control-Allow-Origin': '*',
           'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-          'Access-Control-Allow-Headers': 'Content-Type, x-keel-token'
+          'Access-Control-Allow-Headers': 'Content-Type, x-keel-token',
+          'Access-Control-Allow-Private-Network': 'true'
         });
         res.end();
         return;
@@ -503,23 +503,31 @@ export async function startKeelMicrokernel({
   });
 
   const baseUrl = `http://127.0.0.1:${listenPort}`;
+  const pluginBaseUrl = buildPluginSidecarBaseUrl(listenPort);
 
-  if (enableCdpLoop) {
-    cdpHub.startSyncLoop(async () => {
-      const cfg = configStore.get();
-      const quotaSnap = cfg.modules.composerIndicators && cfg.composer.quotaRing
-        ? await quotaReader.read().catch(() => null)
-        : null;
-      return buildClientInjectionBundle({
-        config: cfg,
-        sidecarBaseUrl: baseUrl,
-        authToken,
-        pluginVersion: VERSION,
-        spotlightSnapshot: registry.get('spotlight')?.getSnapshot() || null,
-        memorySnapshot: registry.get('memoryGuard')?.getSnapshot() || null,
-        quotaSnapshot: quotaSnap
-      });
-    }, 8000);
+  // 先毫秒就绪 HTTP 端口再按需加载模块；测试模式（enableCdpLoop=false）等待 reconcile 完成以保证确定性
+  const reconcilePromise = registry.reconcile(configStore.get()).catch(() => {});
+  if (!enableCdpLoop) {
+    await reconcilePromise;
+  } else {
+    reconcilePromise.finally(() => {
+      cdpHub.startSyncLoop(async () => {
+        const cfg = configStore.get();
+        const quotaSnap = cfg.modules.composerIndicators && cfg.composer.quotaRing
+          ? await quotaReader.read().catch(() => null)
+          : null;
+        return buildClientInjectionBundle({
+          config: cfg,
+          sidecarBaseUrl: baseUrl,
+          pluginBaseUrl,
+          authToken,
+          pluginVersion: VERSION,
+          spotlightSnapshot: registry.get('spotlight')?.getSnapshot() || null,
+          memorySnapshot: registry.get('memoryGuard')?.getSnapshot() || null,
+          quotaSnapshot: quotaSnap
+        });
+      }, 6000);
+    });
   }
 
   return {
