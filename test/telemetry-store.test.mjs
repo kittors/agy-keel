@@ -79,6 +79,20 @@ test('zero-copy protobuf decoder and incremental SQLite telemetry store aggregat
     assert.equal(decoded.tps, 200);
     assert.ok(estimateUsageCostUsd({ model: decoded.modelName, inputTokens: 2000, cacheReadTokens: 38000, outputTokens: 1000 }) > 0);
 
+    // 真实 Antigravity DB 字段 4 为任意非 Timestamp 字节，decoder 必须安全跳过而不抛 Unsupported wire type
+    const rawWithOpaqueField4 = Buffer.concat([
+      encodeFieldBytes(1, Buffer.concat([
+        encodeFieldBytes(4, Buffer.concat([encodeFieldVarint(2, 1000), encodeFieldVarint(3, 500), encodeFieldVarint(5, 9000)])),
+        encodeFieldBytes(11, encodeDuration(300)),
+        encodeFieldBytes(12, encodeDuration(2500)),
+        encodeFieldBytes(21, 'Gemini 4 Neon (XHigh)')
+      ])),
+      encodeFieldBytes(4, Buffer.from('opaque-non-proto-payload-string-xyz', 'utf8'))
+    ]);
+    const decodedOpaque = decodeGenerationRow(rawWithOpaqueField4);
+    assert.equal(decodedOpaque.modelName, 'Gemini 4 Neon (XHigh)');
+    assert.equal(decodedOpaque.tps, 200);
+
     // 制造一条 2 分钟内异常掉缓存的请求
     const row2 = buildGenBlob({
       modelName: 'Gemini 4 Carbon (High)',

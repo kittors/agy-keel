@@ -136,7 +136,7 @@ export function watchParentExit({
 }
 
 export async function startKeelMicrokernel({
-  port = Number(process.env.ANTIGRAVITY_SIDECAR_PORT || process.env.PORT || 0),
+  port = Number(process.env.ANTIGRAVITY_SIDECAR_WEB_PORT || process.env.ANTIGRAVITY_SIDECAR_PORT || process.env.PORT || 0),
   authToken = process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN || randomBytes(16).toString('hex'),
   enableCdpLoop = true,
   configStore = createConfigStore()
@@ -185,7 +185,7 @@ export async function startKeelMicrokernel({
         res.writeHead(204, {
           'Access-Control-Allow-Origin': '*',
           'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-          'Access-Control-Allow-Headers': 'Content-Type, x-keel-token',
+          'Access-Control-Allow-Headers': 'Content-Type, x-keel-token, x-sidecar-token',
           'Access-Control-Allow-Private-Network': 'true'
         });
         res.end();
@@ -210,7 +210,7 @@ export async function startKeelMicrokernel({
         return;
       }
 
-      const providedToken = req.headers['x-keel-token'] || url.searchParams.get('token') || '';
+      const providedToken = req.headers['x-sidecar-token'] || req.headers['x-keel-token'] || url.searchParams.get('token') || '';
       const isUiPage = url.pathname === '/' || url.pathname === '/settings';
       if (!isUiPage && authToken && !safeTokenEquals(providedToken, authToken)) {
         sendJson(res, 401, { ok: false, error: 'Unauthorized' });
@@ -218,6 +218,10 @@ export async function startKeelMicrokernel({
       }
 
       if (req.method === 'GET' && url.pathname === '/') {
+        if (url.searchParams.get('view') === 'settings') {
+          sendHtml(res, renderSettingsViewHtml({ authToken, version: VERSION, embedded: true }));
+          return;
+        }
         const tab = url.searchParams.get('tab') || 'monitor';
         sendHtml(res, renderAuxPanelHtml({ authToken, version: VERSION, initialTab: tab }));
         return;
