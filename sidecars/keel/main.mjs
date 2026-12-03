@@ -222,7 +222,7 @@ export async function startKeelMicrokernel({
           sendHtml(res, renderSettingsViewHtml({ authToken, version: VERSION, embedded: true }));
           return;
         }
-        const tab = url.searchParams.get('tab') || 'monitor';
+        const tab = url.searchParams.get('tab') || 'usage';
         sendHtml(res, renderAuxPanelHtml({ authToken, version: VERSION, initialTab: tab }));
         return;
       }
