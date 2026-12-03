@@ -40,10 +40,16 @@ test('keel microkernel serves authenticated APIs, health, and Satin UI pages', a
     assert.ok(panelHtml.includes('<title>Keel</title>'));
     assert.ok(panelHtml.includes('sn-ld-matrix'));
     assert.equal(/border-left\s*:\s*[2-9]px/i.test(panelHtml), false);
+    for (const m of panelHtml.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
+      assert.doesNotThrow(() => new Function(m[1]), 'aux-panel inline script must have valid JS syntax');
+    }
 
     const settingsHtml = await fetch(`${server.baseUrl}/settings?embedded=1`).then(r => r.text());
     assert.ok(settingsHtml.includes('按需模块注册表'));
     assert.ok(settingsHtml.includes('save-toast'));
+    for (const m of settingsHtml.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
+      assert.doesNotThrow(() => new Function(m[1]), 'settings-view inline script must have valid JS syntax');
+    }
 
     const launchdRes = await fetch(`${server.baseUrl}/api/memory/launchd`, {
       headers: { 'x-keel-token': 'secret-keel-token' }
