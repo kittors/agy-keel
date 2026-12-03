@@ -159,7 +159,11 @@ export async function startKeelMicrokernel({
     isEnabled: cfg => Boolean(cfg.modules.memoryGuard),
     loader: async () => {
       const mod = await import('../../lib/modules/memory-guard/service.mjs');
-      return () => mod.createMemoryGuardModule({ configStore, cdpHub });
+      return () => mod.createMemoryGuardModule({
+        configStore,
+        cdpHub,
+        getSpotlightSnapshot: () => registry.get('spotlight')?.getSnapshot() || null
+      });
     }
   });
 
@@ -377,6 +381,28 @@ export async function startKeelMicrokernel({
         return;
       }
 
+      if (req.method === 'POST' && url.pathname === '/api/memory/terminate-tasks') {
+        const body = await readJsonBody(req);
+        const memMod = registry.get('memoryGuard');
+        const out = memMod ? memMod.terminateSessionTasks(body?.pids) : { ok: false, error: '模块未启用' };
+        sendJson(res, out.ok ? 200 : 400, out);
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/open-url') {
+        const body = await readJsonBody(req);
+        const rawUrl = String(body?.url || '').trim();
+        if (!/^https?:\/\/[^\s"'<>]{3,512}$/i.test(rawUrl)) {
+          sendJson(res, 400, { ok: false, error: '无效的 HTTP/HTTPS 地址' });
+          return;
+        }
+        const opener = process.platform === 'darwin' ? 'open' : (process.platform === 'win32' ? 'cmd' : 'xdg-open');
+        const args = process.platform === 'win32' ? ['/c', 'start', '', rawUrl] : [rawUrl];
+        execFile(opener, args, { timeout: 4000 }, () => {});
+        sendJson(res, 200, { ok: true, url: rawUrl });
+        return;
+      }
+
       if (req.method === 'POST' && url.pathname === '/api/memory/restart-sidecar') {
         const body = await readJsonBody(req);
         const memMod = registry.get('memoryGuard');
@@ -424,6 +450,15 @@ export async function startKeelMicrokernel({
             })
           : { total: 0, page: 1, pageSize: 25, items: [] };
         sendJson(res, 200, out);
+        return;
+      }
+
+      if (req.method === 'GET' && url.pathname === '/api/usage/session') {
+        const store = registry.get('telemetry');
+        const cid = String(url.searchParams.get('id') || '').trim();
+        const detailed = url.searchParams.get('detailed') !== '0';
+        const data = store && cid ? store.getSessionSummary(cid, null, { detailed }) : null;
+        sendJson(res, 200, { ok: Boolean(data), session: data });
         return;
       }
 
