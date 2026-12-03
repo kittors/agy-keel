@@ -54,6 +54,18 @@ test('keel microkernel serves authenticated APIs, health, and Satin UI pages', a
       headers: { 'x-keel-token': 'secret-keel-token' }
     }).then(r => r.json());
     assert.equal(typeof quotaRes.available, 'boolean');
+
+    const hotspotsRes = await fetch(`${server.baseUrl}/api/memory/hotspots`, {
+      headers: { 'x-keel-token': 'secret-keel-token' }
+    }).then(r => r.json());
+    assert.ok(Array.isArray(hotspotsRes.brainHotspots));
+
+    const ackRes = await fetch(`${server.baseUrl}/api/spotlight/ack`, {
+      method: 'POST',
+      headers: { 'x-keel-token': 'secret-keel-token', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 'conv-demo' })
+    }).then(r => r.json());
+    assert.equal(ackRes.ok, true);
   } finally {
     await server.close();
     rmSync(dir, { recursive: true, force: true });

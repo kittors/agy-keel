@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import {
   classifySessionTask,
@@ -7,7 +10,13 @@ import {
   parseSizeMb,
   parseTopMemOutput
 } from '../lib/modules/memory-guard/collector.mjs';
-import { restartSidecarProcess, terminateSessionTaskProcess } from '../lib/modules/memory-guard/healer.mjs';
+import {
+  cleanOldSpills,
+  inspectHooksHealth,
+  listArchives,
+  restartSidecarProcess,
+  terminateSessionTaskProcess
+} from '../lib/modules/memory-guard/healer.mjs';
 
 test('size, etime, and top memory parsers match macOS phys_footprint', () => {
   assert.equal(parseSizeMb('2.5G'), 2560);
@@ -72,4 +81,38 @@ test('healer safety guards reject core processes and allow only valid child task
   assert.equal(restartSidecarProcess({ pid: 300, rawProcs: procs, currentPid: 300, killFn: fakeKill }).ok, false);
   assert.equal(restartSidecarProcess({ pid: 301, rawProcs: procs, currentPid: 300, killFn: fakeKill }).ok, true);
   assert.deepEqual(killed, [[400, 'SIGTERM'], [301, 'SIGTERM']]);
+});
+
+test('healer detects blocking hooks, cleans stale spills, and lists legacy archives', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'keel-heal-'));
+  try {
+    const hooksPath = join(dir, 'hooks.json');
+    writeFileSync(hooksPath, '{"cmd":"orca-status && command -p cat &"}');
+    const health = inspectHooksHealth({ hooksPath });
+    assert.equal(health.ok, false);
+    assert.ok(health.issue.includes('orca-status'));
+
+    const spillsDir = join(dir, 'spills');
+    mkdirSync(spillsDir, { recursive: true });
+    const oldFile = join(spillsDir, 'old.txt');
+    const freshFile = join(spillsDir, 'fresh.txt');
+    writeFileSync(oldFile, 'old');
+    writeFileSync(freshFile, 'fresh');
+    const oldDate = new Date(Date.now() - 48 * 3600 * 1000);
+    utimesSync(oldFile, oldDate, oldDate);
+    assert.equal(cleanOldSpills(spillsDir, { spillsMaxAgeHours: 24 }), 1);
+
+    const archiveDir = join(dir, 'archive');
+    const legacyAuto = join(archiveDir, 'auto-brain-frames');
+    const keelBrain = join(archiveDir, 'brain-pngs');
+    mkdirSync(legacyAuto, { recursive: true });
+    mkdirSync(keelBrain, { recursive: true });
+    writeFileSync(join(archiveDir, 'brain-conv1111-png-2026.tar.gz'), 'a');
+    writeFileSync(join(legacyAuto, 'brain-conv2222-png-2026.tar.gz'), 'b');
+    writeFileSync(join(keelBrain, 'brain-conv3333-png-2026.tar.gz'), 'c');
+    const listed = listArchives({ archiveDir, archiveBrainDir: keelBrain, legacyAutoBrainArchiveDir: legacyAuto });
+    assert.equal(listed.brainArchives.length, 3);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -168,6 +168,7 @@ export async function startKeelMicrokernel({
       const mod = await import('../../lib/modules/spotlight/service.mjs');
       return () => mod.createSpotlightModule({
         configStore,
+        cdpHub,
         getTelemetryStore: () => registry.get('telemetry')
       });
     }
@@ -300,7 +301,52 @@ export async function startKeelMicrokernel({
 
       if (req.method === 'POST' && url.pathname === '/api/memory/maintain') {
         const memMod = registry.get('memoryGuard');
-        sendJson(res, 200, memMod ? await memMod.runMaintenance() : { ok: false });
+        sendJson(res, 200, memMod ? await memMod.runMaintenance({ manual: true }) : { ok: false });
+        return;
+      }
+
+      if (req.method === 'GET' && url.pathname === '/api/memory/hotspots') {
+        const memMod = registry.get('memoryGuard');
+        sendJson(res, 200, memMod ? memMod.getHotspots() : { brainHotspots: [], eligibleBrainCount: 0, cliDbCount: 0, staleCliDbsCount: 0 });
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/memory/archive-conv') {
+        const body = await readJsonBody(req);
+        const memMod = registry.get('memoryGuard');
+        const out = memMod ? await memMod.archiveConversation(String(body?.conversationId || '')) : { ok: false, error: '模块未启用' };
+        sendJson(res, out.ok ? 200 : 400, out);
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/memory/heal-launcher') {
+        const memMod = registry.get('memoryGuard');
+        const out = memMod ? await memMod.applyLauncherGuard() : { ok: false, error: '模块未启用' };
+        sendJson(res, out.ok ? 200 : 400, out);
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/spotlight/focus') {
+        const body = await readJsonBody(req);
+        const spMod = registry.get('spotlight');
+        const out = spMod ? await spMod.focusConversation(String(body?.id || '')) : { ok: false, error: '模块未启用' };
+        sendJson(res, out.ok ? 200 : 400, out);
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/spotlight/priority') {
+        const body = await readJsonBody(req);
+        const spMod = registry.get('spotlight');
+        const telemetry = spMod ? spMod.requestPriorityTelemetry(String(body?.id || '')) : null;
+        sendJson(res, 200, { ok: Boolean(telemetry), telemetry });
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/spotlight/ack') {
+        const body = await readJsonBody(req);
+        const spMod = registry.get('spotlight');
+        spMod?.acknowledgeCompleted(String(body?.id || ''));
+        sendJson(res, 200, { ok: true });
         return;
       }
 
