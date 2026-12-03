@@ -386,8 +386,20 @@ export async function startKeelMicrokernel({
 
       if (req.method === 'GET' && url.pathname === '/api/usage') {
         const store = registry.get('telemetry');
-        const range = url.searchParams.get('range') || configStore.get().overviewRange || '7d';
-        sendJson(res, 200, store ? store.getDashboard({ range }) : { available: false, range });
+        const range = url.searchParams.get('range') || configStore.get().overviewRange || 'month';
+        const account = url.searchParams.get('account') || 'all';
+        sendJson(res, 200, store ? store.getDashboard({ range, account }) : { available: false, range, account });
+        return;
+      }
+
+      if (req.method === 'GET' && url.pathname === '/api/quota') {
+        const store = registry.get('telemetry');
+        const forceRefresh = url.searchParams.get('refresh') === '1';
+        const live = await cdpHub.inspectUserQuota({ forceRefresh }).catch(() => null);
+        const out = store
+          ? store.getQuotaDashboard(live)
+          : { available: false, source: 'disabled', email: '', subscription: null, groups: [], fetchedAt: Date.now() };
+        sendJson(res, 200, out);
         return;
       }
 
@@ -397,8 +409,12 @@ export async function startKeelMicrokernel({
           ? store.queryRequests({
               page: url.searchParams.get('page'),
               pageSize: url.searchParams.get('pageSize'),
+              range: url.searchParams.get('range') || 'all',
+              account: url.searchParams.get('account') || 'all',
               model: url.searchParams.get('model') || '',
+              status: url.searchParams.get('status') || 'all',
               onlyCacheDrop: url.searchParams.get('onlyCacheDrop') === '1',
+              search: url.searchParams.get('search') || '',
               conversationId: url.searchParams.get('conversationId') || ''
             })
           : { total: 0, page: 1, pageSize: 25, items: [] };

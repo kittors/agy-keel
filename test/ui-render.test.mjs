@@ -39,10 +39,26 @@ test('keel microkernel serves authenticated APIs, health, and Satin UI pages', a
     const panelHtml = await fetch(`${server.baseUrl}/`).then(r => r.text());
     assert.ok(panelHtml.includes('<title>Keel</title>'));
     assert.ok(panelHtml.includes('sn-ld-matrix'));
+    assert.ok(panelHtml.includes('data-tab="monitor"'));
+    assert.ok(panelHtml.includes('data-tab="processes"'));
+    assert.ok(panelHtml.includes('data-tab="usage"'));
+    assert.ok(panelHtml.includes('data-tab="quota"'));
+    assert.ok(panelHtml.includes('data-tab="requests"'));
+    assert.equal(panelHtml.includes('data-tab="spotlight"'), false, 'aux panel should not render redundant spotlight tab');
     assert.equal(/border-left\s*:\s*[2-9]px/i.test(panelHtml), false);
     for (const m of panelHtml.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
       assert.doesNotThrow(() => new Function(m[1]), 'aux-panel inline script must have valid JS syntax');
     }
+
+    const usageRes = await fetch(`${server.baseUrl}/api/usage?range=month&account=all`, {
+      headers: { 'x-keel-token': 'secret-keel-token' }
+    }).then(r => r.json());
+    assert.equal(usageRes.available, true);
+    assert.ok(Array.isArray(usageRes.accounts));
+    assert.ok(Array.isArray(usageRes.sparkline));
+    assert.ok(usageRes.gridHeatmap && Array.isArray(usageRes.gridHeatmap.cells));
+    assert.ok(Array.isArray(usageRes.timeline));
+    assert.ok(['hourly', 'daily'].includes(usageRes.timelineMode));
 
     const settingsHtml = await fetch(`${server.baseUrl}/settings?embedded=1`).then(r => r.text());
     assert.ok(settingsHtml.includes('按需模块注册表'));
@@ -60,6 +76,7 @@ test('keel microkernel serves authenticated APIs, health, and Satin UI pages', a
       headers: { 'x-keel-token': 'secret-keel-token' }
     }).then(r => r.json());
     assert.equal(typeof quotaRes.available, 'boolean');
+    assert.ok(Array.isArray(quotaRes.groups));
 
     const hotspotsRes = await fetch(`${server.baseUrl}/api/memory/hotspots`, {
       headers: { 'x-keel-token': 'secret-keel-token' }
