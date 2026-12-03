@@ -1,0 +1,22 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "agy-keel",
+  "displayName": "Keel",
+  "version": "0.1.0",
+  "description": "Featherweight microkernel suite for Antigravity 2.0: memory & FD leak guard, live session spotlight, incremental SQLite telemetry, and native workspace polish.",
+  "author": {
+    "name": "kittors",
+    "url": "https://github.com/kittors"
+  },
+  "homepage": "https://github.com/kittors/agy-keel",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kittors/agy-keel"
+  },
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Inspect Antigravity memory health, open FDs, and active session child tasks",
+    "Show all running or waiting conversations with live token usage and cost",
+    "Summarize my Antigravity token usage, cache hit rate, and reference cost this week"
+  ]
+}

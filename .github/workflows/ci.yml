@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        node: [22, 24]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Verify manifest, syntax, and bundle budgets
+        run: npm run verify
+      - name: Run test suite
+        run: npm test
+      - name: Verify release archive build
+        if: matrix.os == 'ubuntu-latest' && matrix.node == 22
+        run: |
+          npm run pack:plugin
+          ls -la dist/
+          (cd dist && sha256sum -c SHA256SUMS.txt)

@@ -1,0 +1,50 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { createConfigStore } from '../lib/core/config.mjs';
+import { startKeelMicrokernel } from '../sidecars/keel/main.mjs';
+
+test('keel microkernel serves authenticated APIs, health, and Satin UI pages', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'keel-e2e-'));
+  const configStore = createConfigStore({ configPath: join(dir, 'config.json'), dataDir: dir });
+  // 测 E2E 仅开启轻配置，关闭后台重采集以加速测试
+  configStore.save({
+    modules: { memoryGuard: false, spotlight: false, telemetry: true, composerIndicators: true, workspaceUx: true, i18n: false }
+  });
+
+  const server = await startKeelMicrokernel({
+    port: 0,
+    authToken: 'secret-keel-token',
+    enableCdpLoop: false,
+    configStore
+  });
+
+  try {
+    const health = await fetch(`${server.baseUrl}/health`).then(r => r.json());
+    assert.equal(health.ok, true);
+    assert.equal(health.name, 'agy-keel');
+    assert.equal(health.modules.memoryGuard.loaded, false);
+    assert.equal(health.modules.telemetry.loaded, true);
+
+    const unauth = await fetch(`${server.baseUrl}/api/state`);
+    assert.equal(unauth.status, 401);
+
+    const state = await fetch(`${server.baseUrl}/api/state`, {
+      headers: { 'x-keel-token': 'secret-keel-token' }
+    }).then(r => r.json());
+    assert.equal(state.config.modules.memoryGuard, false);
+
+    const panelHtml = await fetch(`${server.baseUrl}/`).then(r => r.text());
+    assert.ok(panelHtml.includes('<title>Keel</title>'));
+    assert.ok(panelHtml.includes('sn-ld-matrix'));
+    assert.equal(/border-left\s*:\s*[2-9]px/i.test(panelHtml), false);
+
+    const settingsHtml = await fetch(`${server.baseUrl}/settings?embedded=1`).then(r => r.text());
+    assert.ok(settingsHtml.includes('按需模块注册表'));
+  } finally {
+    await server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
