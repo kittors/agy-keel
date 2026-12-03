@@ -252,7 +252,7 @@ export async function startKeelMicrokernel({
         const patch = await readJsonBody(req);
         const config = configStore.update(patch);
         await registry.reconcile(config);
-        cdpHub.syncClientBundle(true).catch(() => {});
+        cdpHub.syncClientBundle(false).catch(() => {});
         sendJson(res, 200, { ok: true, config, modules: registry.stats() });
         return;
       }
@@ -267,7 +267,7 @@ export async function startKeelMicrokernel({
         const imported = parseImportedConfigBundle(raw);
         const config = configStore.save(imported);
         await registry.reconcile(config);
-        cdpHub.syncClientBundle(true).catch(() => {});
+        cdpHub.syncClientBundle(false).catch(() => {});
         sendJson(res, 200, { ok: true, config, modules: registry.stats() });
         return;
       }
@@ -275,7 +275,7 @@ export async function startKeelMicrokernel({
       if (req.method === 'POST' && url.pathname === '/api/config/reset') {
         const config = configStore.reset();
         await registry.reconcile(config);
-        cdpHub.syncClientBundle(true).catch(() => {});
+        cdpHub.syncClientBundle(false).catch(() => {});
         sendJson(res, 200, { ok: true, config, modules: registry.stats() });
         return;
       }
@@ -285,6 +285,7 @@ export async function startKeelMicrokernel({
         const presetPatch = applyMemoryPreset(body?.preset);
         const config = configStore.update({ memory: presetPatch });
         registry.get('memoryGuard')?.applyLauncherGuard();
+        cdpHub.syncClientBundle(false).catch(() => {});
         sendJson(res, 200, { ok: true, config });
         return;
       }

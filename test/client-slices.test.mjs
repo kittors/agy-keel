@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
+import vm from 'node:vm';
 import { normalizeConfig } from '../lib/core/config.mjs';
 import { PLUGIN_ROOT } from '../lib/core/paths.mjs';
 import { buildClientInjectionBundle } from '../lib/modules/workspace/enhancer-manifest.mjs';
@@ -55,4 +56,129 @@ test('client shell stays under 25 KB, uses exactly 1 MutationObserver, and obeys
   });
   assert.deepEqual(fullBundle.activeSlices, ['spotlight', 'composer', 'ux', 'i18n']);
   assert.ok(fullBundle.totalBytes < 160 * 1024, `Full bundle should stay featherweight (<160KB), got ${fullBundle.totalBytes}`);
+});
+
+test('non-structural config edits keep bundle hash stable and hot-reload preserves embedded settings panel', () => {
+  const cfgA = normalizeConfig({ spotlight: { highlightStyle: 'pill', showHoverCard: true }, currency: 'USD' });
+  const cfgB = normalizeConfig({ spotlight: { highlightStyle: 'aurora', showHoverCard: false }, currency: 'CNY' });
+  const bundleA = buildClientInjectionBundle({ config: cfgA, sidecarBaseUrl: 'http://127.0.0.1:4000', authToken: 'tok' });
+  const bundleB = buildClientInjectionBundle({ config: cfgB, sidecarBaseUrl: 'http://127.0.0.1:4000', authToken: 'tok' });
+  assert.equal(bundleA.hash, bundleB.hash, 'Ordinary option changes must not alter bundle hash');
+
+  const shellSrc = readFileSync(join(PLUGIN_ROOT, 'lib', 'client', 'keel-shell.js'), 'utf8');
+  const makeNode = (tag, attrs = {}) => {
+    const node = {
+      tagName: tag.toUpperCase(),
+      nodeType: 1,
+      id: attrs.id || '',
+      style: {},
+      dataset: {},
+      attrs: new Map(Object.entries(attrs)),
+      children: [],
+      parentElement: null,
+      isConnected: true,
+      removed: false,
+      classList: { add() {}, remove() {}, toggle() {} },
+      getAttribute(k) { return this.attrs.get(k) ?? null; },
+      setAttribute(k, v) { this.attrs.set(k, String(v)); if (k === 'id') this.id = String(v); },
+      getBoundingClientRect() { return { width: 480, height: 600 }; },
+      addEventListener() {},
+      removeEventListener() {},
+      appendChild(ch) { ch.parentElement = this; this.children.push(ch); return ch; },
+      insertBefore(ch) { ch.parentElement = this; this.children.push(ch); return ch; },
+      insertAdjacentElement(_pos, ch) { ch.parentElement = this.parentElement; this.parentElement?.children.push(ch); return ch; },
+      querySelector(sel) {
+        const m = sel.match(/data-testid="([^"]+)"/);
+        if (m) return this.children.find(c => c.getAttribute('data-testid') === m[1]) || null;
+        if (sel === 'iframe') return this.children.find(c => c.tagName === 'IFRAME') || null;
+        return null;
+      },
+      remove() { this.removed = true; this.isConnected = false; }
+    };
+    return node;
+  };
+
+  const body = makeNode('body');
+  const dialog = makeNode('div');
+  const sideCol = makeNode('div');
+  const contentCol = makeNode('div');
+  const nativePane = makeNode('div');
+  const searchInput = makeNode('input', { 'data-testid': 'settings-search-input' });
+  const navWrap = makeNode('div');
+  const anchorBtn = makeNode('button', { 'data-testid': 'settings-nav-item-Browser' });
+  navWrap.appendChild(anchorBtn);
+  sideCol.appendChild(searchInput);
+  sideCol.appendChild(navWrap);
+  contentCol.appendChild(nativePane);
+  dialog.appendChild(sideCol);
+  dialog.appendChild(contentCol);
+  body.appendChild(dialog);
+
+  const head = makeNode('head');
+  const styleEl = makeNode('style', { id: 'agy-keel-shell-css', 'data-agy-ext-root': 'agy-keel' });
+  const extWrap = makeNode('div', { 'data-testid': 'agy-keel-settings-nav-wrap', 'data-agy-ext-root': 'agy-keel' });
+  const unrelatedEl = makeNode('div', { 'data-testid': 'agy-keel-titlebar-btn', 'data-agy-ext-root': 'agy-keel' });
+  head.appendChild(styleEl);
+  sideCol.appendChild(extWrap);
+
+  const allNodes = () => [head, styleEl, body, dialog, sideCol, contentCol, nativePane, searchInput, navWrap, anchorBtn, extWrap, unrelatedEl, ...contentCol.children];
+  const document = {
+    hidden: false,
+    body,
+    head,
+    documentElement: makeNode('html'),
+    createElement(tag) { return makeNode(tag); },
+    getElementById(id) { return allNodes().find(n => !n.removed && n.id === id) || null; },
+    querySelector(sel) {
+      const m = sel.match(/data-testid="([^"]+)"/);
+      if (m) return allNodes().find(n => !n.removed && n.getAttribute('data-testid') === m[1]) || null;
+      return null;
+    },
+    querySelectorAll(sel) {
+      if (sel === '[data-agy-ext-root="agy-keel"]') {
+        return allNodes().filter(n => !n.removed && n.getAttribute('data-agy-ext-root') === 'agy-keel');
+      }
+      return [];
+    },
+    addEventListener() {},
+    removeEventListener() {}
+  };
+
+  const sandbox = {
+    window: null,
+    document,
+    location: { pathname: '/', search: '' },
+    URL,
+    URLSearchParams,
+    getComputedStyle: () => ({ position: 'static', getPropertyValue: () => '' }),
+    setTimeout: () => 1,
+    clearTimeout() {},
+    fetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve({}) })
+  };
+  sandbox.window = sandbox;
+  sandbox.window.addEventListener = () => {};
+  sandbox.window.removeEventListener = () => {};
+  vm.createContext(sandbox);
+
+  vm.runInContext(shellSrc, sandbox);
+  sandbox.window.__AGY_KEEL__.boot({ baseUrl: 'http://127.0.0.1:4000', token: 'tok', hash: bundleA.hash, config: cfgA }, {});
+  sandbox.window.__AGY_KEEL__.activateSettingsView('spotlight');
+  assert.equal(sandbox.window.__AGY_KEEL__.isSettingsOpen(), true);
+  assert.equal(nativePane.style.display, 'none');
+
+  // 1) 普通配置走 applyState 实时更新，设置页绝不退出
+  sandbox.window.__AGY_KEEL__.applyState({ config: cfgB });
+  assert.equal(sandbox.window.__AGY_KEEL__.getBoot().config.spotlight.highlightStyle, 'aurora');
+  assert.equal(sandbox.window.__AGY_KEEL__.isSettingsOpen(), true);
+
+  // 2) 跨模块变更触发整壳重注入时，内嵌设置页与关键样式无损热移交
+  const panelBefore = document.querySelector('[data-testid="agy-keel-settings-panel"]');
+  assert.ok(panelBefore);
+  vm.runInContext(shellSrc, sandbox);
+  assert.equal(sandbox.window.__AGY_KEEL__.isSettingsOpen(), true);
+  assert.equal(panelBefore.removed, false);
+  assert.equal(extWrap.removed, false);
+  assert.equal(styleEl.removed, false);
+  assert.equal(unrelatedEl.removed, true);
+  assert.equal(nativePane.style.display, 'none');
 });
