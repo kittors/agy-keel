@@ -72,3 +72,50 @@ test('spotlight tracker marks pending ask_question as waiting', () => {
   assert.equal(res.waitingForInput, true);
   assert.equal(res.elapsedSec, 8);
 });
+
+test('spotlight tracker recognizes Antigravity 2.0 background command lifecycle', () => {
+  const base = Date.parse('2026-12-03T18:00:00.000Z');
+  const startLines = [
+    JSON.stringify({ step_index: 1, type: 'USER_INPUT', created_at: new Date(base).toISOString(), content: 'Run full CI' }),
+    JSON.stringify({
+      step_index: 2,
+      type: 'PLANNER_RESPONSE',
+      status: 'DONE',
+      created_at: new Date(base + 2000).toISOString(),
+      tool_calls: [{ name: 'run_command', args: { CommandLine: 'make check-fast' } }]
+    }),
+    JSON.stringify({
+      step_index: 3,
+      type: 'GENERIC',
+      status: 'RUNNING',
+      created_at: new Date(base + 3000).toISOString(),
+      content: 'Tool is running as a background task with task id: conv-99/task-3\nTask Description: make check-fast'
+    }),
+    JSON.stringify({
+      step_index: 4,
+      type: 'PLANNER_RESPONSE',
+      status: 'DONE',
+      created_at: new Date(base + 5000).toISOString(),
+      content: 'Waiting for CI pipeline to finish.'
+    })
+  ];
+
+  const runningRes = parseTranscriptText(startLines.join('\n'), { nowMs: base + 30_000 });
+  assert.equal(runningRes.status, 'running');
+  assert.equal(runningRes.backgroundTasks, 1);
+  assert.match(runningRes.stage, /make check-fast/);
+
+  const doneLines = [
+    ...startLines,
+    JSON.stringify({
+      step_index: 5,
+      type: 'SYSTEM_MESSAGE',
+      status: 'DONE',
+      created_at: new Date(base + 60_000).toISOString(),
+      content: '[Message] sender=conv-99/task-3 content=Task id "conv-99/task-3" finished with result: ok'
+    })
+  ];
+  const doneRes = parseTranscriptText(doneLines.join('\n'), { nowMs: base + 70_000 });
+  assert.equal(doneRes.backgroundTasks, 0);
+  assert.equal(doneRes.status, 'completed');
+});

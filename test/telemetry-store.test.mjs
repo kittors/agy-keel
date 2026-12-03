@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, utimesSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -111,6 +111,16 @@ test('zero-copy protobuf decoder and incremental SQLite telemetry store aggregat
     srcDb.prepare('INSERT INTO gen_metadata (idx, data) VALUES (?, ?)').run(1, row2);
     srcDb.close();
 
+    // 另建一个 3 天前的历史会话库，用于严格验证 24h 与 custom 双边闭区间过滤
+    const oldTs = now - 3 * 86400_000;
+    const oldDbPath = join(convDir, 'conv-old-999.db');
+    const oldDb = new DatabaseSync(oldDbPath);
+    oldDb.exec('CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB)');
+    oldDb.prepare('INSERT INTO gen_metadata (idx, data) VALUES (?, ?)').run(0, row1);
+    oldDb.close();
+    const oldDate = new Date(oldTs);
+    utimesSync(oldDbPath, oldDate, oldDate);
+
     const store = createTelemetryStore({
       usageDbPath: join(dir, 'usage.sqlite'),
       conversationsDir: convDir,
@@ -119,14 +129,14 @@ test('zero-copy protobuf decoder and incremental SQLite telemetry store aggregat
     });
 
     const sync1 = store.syncAll({ nowMs: now });
-    assert.equal(sync1.inserted, 2);
+    assert.equal(sync1.inserted, 3);
 
     // 再次同步未变动文件应跳过（0 新增）
     const sync2 = store.syncAll({ nowMs: now + 1000 });
     assert.equal(sync2.inserted, 0);
 
     const dash = store.getDashboard({ range: '7d', nowMs: now });
-    assert.equal(dash.totals.requests, 2);
+    assert.equal(dash.totals.requests, 3);
     assert.equal(dash.totals.cacheDrops, 1);
     assert.equal(dash.byModel.length, 1);
     assert.ok(dash.heatmap.length >= 1);
@@ -134,6 +144,19 @@ test('zero-copy protobuf decoder and incremental SQLite telemetry store aggregat
     const dropReqs = store.queryRequests({ onlyCacheDrop: true });
     assert.equal(dropReqs.total, 1);
     assert.equal(dropReqs.items[0].idx, 1);
+
+    // 24h 窗口：只包含今天的 2 条，自动排除 3 天前的历史会话
+    const dash24h = store.getDashboard({ range: '24h', nowMs: now });
+    assert.equal(dash24h.range, '24h');
+    assert.equal(dash24h.totals.requests, 2);
+
+    // 自定义闭区间：仅锁定 3 天前那天，排除今天的新记录
+    const dashCustom = store.getDashboard({ range: 'custom', fromMs: oldTs - 3600_000, toMs: oldTs + 3600_000, nowMs: now });
+    assert.equal(dashCustom.range, 'custom');
+    assert.equal(dashCustom.totals.requests, 1);
+    const reqsCustom = store.queryRequests({ range: 'custom', fromMs: oldTs - 3600_000, toMs: oldTs + 3600_000 });
+    assert.equal(reqsCustom.total, 1);
+    assert.equal(reqsCustom.items[0].conversation_id, 'conv-old-999');
 
     await store.dispose();
   } finally {

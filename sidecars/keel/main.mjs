@@ -388,8 +388,10 @@ export async function startKeelMicrokernel({
       if (req.method === 'GET' && url.pathname === '/api/usage') {
         const store = registry.get('telemetry');
         const range = url.searchParams.get('range') || configStore.get().overviewRange || 'month';
+        const fromMs = url.searchParams.get('from');
+        const toMs = url.searchParams.get('to');
         const account = url.searchParams.get('account') || 'all';
-        sendJson(res, 200, store ? store.getDashboard({ range, account }) : { available: false, range, account });
+        sendJson(res, 200, store ? store.getDashboard({ range, fromMs, toMs, account }) : { available: false, range, account });
         return;
       }
 
@@ -411,6 +413,8 @@ export async function startKeelMicrokernel({
               page: url.searchParams.get('page'),
               pageSize: url.searchParams.get('pageSize'),
               range: url.searchParams.get('range') || 'all',
+              fromMs: url.searchParams.get('from'),
+              toMs: url.searchParams.get('to'),
               account: url.searchParams.get('account') || 'all',
               model: url.searchParams.get('model') || '',
               status: url.searchParams.get('status') || 'all',
