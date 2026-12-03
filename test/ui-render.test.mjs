@@ -43,6 +43,17 @@ test('keel microkernel serves authenticated APIs, health, and Satin UI pages', a
 
     const settingsHtml = await fetch(`${server.baseUrl}/settings?embedded=1`).then(r => r.text());
     assert.ok(settingsHtml.includes('按需模块注册表'));
+    assert.ok(settingsHtml.includes('save-toast'));
+
+    const launchdRes = await fetch(`${server.baseUrl}/api/memory/launchd`, {
+      headers: { 'x-keel-token': 'secret-keel-token' }
+    }).then(r => r.json());
+    assert.equal(typeof launchdRes.supported, 'boolean');
+
+    const quotaRes = await fetch(`${server.baseUrl}/api/quota`, {
+      headers: { 'x-keel-token': 'secret-keel-token' }
+    }).then(r => r.json());
+    assert.equal(typeof quotaRes.available, 'boolean');
   } finally {
     await server.close();
     rmSync(dir, { recursive: true, force: true });

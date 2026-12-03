@@ -1,8 +1,9 @@
+import { execFile } from 'node:child_process';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   applyMemoryPreset,
@@ -19,6 +20,9 @@ import {
 } from '../../lib/core/launcher.mjs';
 import { PASTE_ATTACHMENT_DIR, PLUGIN_ROOT } from '../../lib/core/paths.mjs';
 import { createModuleRegistry } from '../../lib/core/registry.mjs';
+import { createUpdateChecker } from '../../lib/core/updater.mjs';
+import { getLaunchAgentStatus, runLaunchAgentOnce, setLaunchAgentEnabled } from '../../lib/modules/memory-guard/launchd.mjs';
+import { createQuotaReader } from '../../lib/modules/telemetry/quota.mjs';
 import { searchConversations } from '../../lib/modules/telemetry/search.mjs';
 import { buildClientInjectionBundle } from '../../lib/modules/workspace/enhancer-manifest.mjs';
 import { renderAuxPanelHtml } from '../../lib/ui/aux-panel.mjs';
@@ -138,6 +142,8 @@ export async function startKeelMicrokernel({
 } = {}) {
   const cdpHub = createSharedCdpHub();
   const registry = createModuleRegistry();
+  const quotaReader = createQuotaReader();
+  const updateChecker = createUpdateChecker({ currentVersion: VERSION });
 
   // 按需动态注册 3 大后端引擎：关闭模块时 0 import、0 定时器、0 内存驻留
   registry.register('telemetry', {
@@ -370,6 +376,58 @@ export async function startKeelMicrokernel({
         return;
       }
 
+      if (req.method === 'GET' && url.pathname === '/api/memory/launchd') {
+        sendJson(res, 200, await getLaunchAgentStatus());
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/memory/launchd') {
+        const body = await readJsonBody(req);
+        const out = await setLaunchAgentEnabled(Boolean(body?.enabled));
+        sendJson(res, out.ok ? 200 : 400, out);
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/memory/launchd/run') {
+        const out = await runLaunchAgentOnce();
+        sendJson(res, out.ok ? 200 : 400, out);
+        return;
+      }
+
+      if (req.method === 'GET' && url.pathname === '/api/quota') {
+        const force = url.searchParams.get('force') === '1';
+        sendJson(res, 200, await quotaReader.read({ force }));
+        return;
+      }
+
+      if (req.method === 'GET' && url.pathname === '/api/updates/check') {
+        const force = url.searchParams.get('force') === '1';
+        sendJson(res, 200, await updateChecker.check({ force }));
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/open-file') {
+        const body = await readJsonBody(req);
+        const targetPath = String(body?.path || '').trim();
+        const line = Number.isInteger(Number(body?.line)) && Number(body.line) > 0 ? Number(body.line) : null;
+        const editor = String(body?.editor || 'default');
+        if (!targetPath || !existsSync(targetPath)) {
+          sendJson(res, 404, { ok: false, error: '文件不存在' });
+          return;
+        }
+        const safeTarget = line ? `${targetPath}:${line}` : targetPath;
+        const spawnArgs = editor === 'code'
+          ? ['code', ['-g', safeTarget]]
+          : editor === 'cursor'
+            ? ['cursor', ['-g', safeTarget]]
+            : editor === 'finder'
+              ? ['open', ['-R', targetPath]]
+              : ['open', [targetPath]];
+        execFile(spawnArgs[0], spawnArgs[1], { timeout: 4000 }, () => {});
+        sendJson(res, 200, { ok: true, path: targetPath, editor });
+        return;
+      }
+
       if (req.method === 'POST' && url.pathname === '/api/paste-attachment') {
         const body = await readJsonBody(req, 4 * 1024 * 1024);
         const content = String(body?.content || '');
@@ -401,14 +459,21 @@ export async function startKeelMicrokernel({
   const baseUrl = `http://127.0.0.1:${listenPort}`;
 
   if (enableCdpLoop) {
-    cdpHub.startSyncLoop(async () => buildClientInjectionBundle({
-      config: configStore.get(),
-      sidecarBaseUrl: baseUrl,
-      authToken,
-      pluginVersion: VERSION,
-      spotlightSnapshot: registry.get('spotlight')?.getSnapshot() || null,
-      memorySnapshot: registry.get('memoryGuard')?.getSnapshot() || null
-    }), 8000);
+    cdpHub.startSyncLoop(async () => {
+      const cfg = configStore.get();
+      const quotaSnap = cfg.modules.composerIndicators && cfg.composer.quotaRing
+        ? await quotaReader.read().catch(() => null)
+        : null;
+      return buildClientInjectionBundle({
+        config: cfg,
+        sidecarBaseUrl: baseUrl,
+        authToken,
+        pluginVersion: VERSION,
+        spotlightSnapshot: registry.get('spotlight')?.getSnapshot() || null,
+        memorySnapshot: registry.get('memoryGuard')?.getSnapshot() || null,
+        quotaSnapshot: quotaSnap
+      });
+    }, 8000);
   }
 
   return {
