@@ -1,0 +1,127 @@
+import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { basename, dirname, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { CUSTOM_CSS_PATH, PASTE_ATTACHMENT_DIR } from '../core/paths.ts';
+import { readJsonBody, sendJson } from './http-utils.ts';
+import type { RouteContext } from './types.ts';
+
+const MAX_PASTE_BYTES = 32 * 1024 * 1024;
+const MAX_CUSTOM_CSS_BYTES = 64 * 1024;
+
+function expandLocalPath(raw: string): string {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  if (trimmed === '~') return homedir();
+  if (trimmed.startsWith('~/')) return join(homedir(), trimmed.slice(2));
+  return trimmed;
+}
+
+function fmtPasteStamp(nowMs = Date.now()): string {
+  const d = new Date(nowMs);
+  const pad = (n: number): string => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+}
+
+export function inspectLocalDirectory(rawPath: string): { ok: true; path: string; name: string; fileUri: string } | { ok: false; error: string } {
+  const expanded = expandLocalPath(rawPath);
+  if (!expanded) return { ok: false, error: '路径为空' };
+  const abs = resolve(expanded);
+  if (!existsSync(abs)) return { ok: false, error: '路径不存在' };
+  try {
+    const st = statSync(abs);
+    const dirPath = st.isDirectory() ? abs : dirname(abs);
+    if (!existsSync(dirPath) || !statSync(dirPath).isDirectory()) {
+      return { ok: false, error: '目标不是有效文件夹' };
+    }
+    return {
+      ok: true,
+      path: dirPath,
+      name: basename(dirPath) || dirPath,
+      fileUri: pathToFileURL(dirPath).toString()
+    };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : '无法读取目录信息' };
+  }
+}
+
+export async function handleUxRoutes(ctx: RouteContext): Promise<boolean> {
+  const { req, res, url, cdpHub } = ctx;
+  const method = req.method || 'GET';
+
+  if (method === 'GET' && url.pathname === '/api/ux/custom-css') {
+    let css = '';
+    try {
+      if (existsSync(CUSTOM_CSS_PATH)) css = readFileSync(CUSTOM_CSS_PATH, 'utf8').slice(0, MAX_CUSTOM_CSS_BYTES);
+    } catch {}
+    sendJson(res, 200, { ok: true, css, path: CUSTOM_CSS_PATH });
+    return true;
+  }
+
+  if (method === 'POST' && url.pathname === '/api/ux/custom-css') {
+    const body = await readJsonBody(req, MAX_CUSTOM_CSS_BYTES + 4096);
+    const css = typeof body.css === 'string' ? body.css : '';
+    if (Buffer.byteLength(css, 'utf8') > MAX_CUSTOM_CSS_BYTES) {
+      sendJson(res, 413, { ok: false, error: '自定义 CSS 超过 64 KB 限制' });
+      return true;
+    }
+    mkdirSync(dirname(CUSTOM_CSS_PATH), { recursive: true, mode: 0o700 });
+    writeFileSync(CUSTOM_CSS_PATH, css, { mode: 0o600 });
+    cdpHub.syncClientBundle(false).catch(() => {});
+    sendJson(res, 200, { ok: true, bytes: Buffer.byteLength(css, 'utf8'), path: CUSTOM_CSS_PATH });
+    return true;
+  }
+
+  if (method === 'POST' && (url.pathname === '/api/ux/paste-attachment' || url.pathname === '/api/paste-attachment')) {
+    const body = await readJsonBody(req, MAX_PASTE_BYTES + 16 * 1024);
+    const content = typeof body.content === 'string' ? body.content : '';
+    if (!content) {
+      sendJson(res, 400, { ok: false, error: '粘贴内容为空' });
+      return true;
+    }
+    const bytes = Buffer.byteLength(content, 'utf8');
+    if (bytes > MAX_PASTE_BYTES) {
+      sendJson(res, 413, { ok: false, error: '粘贴文本超过 32 MiB 上限' });
+      return true;
+    }
+    mkdirSync(PASTE_ATTACHMENT_DIR, { recursive: true, mode: 0o700 });
+    const fileName = `paste-${fmtPasteStamp()}-${randomUUID().slice(0, 6)}.txt`;
+    const filePath = join(PASTE_ATTACHMENT_DIR, fileName);
+    writeFileSync(filePath, content, { mode: 0o600 });
+    sendJson(res, 200, { ok: true, path: filePath, name: fileName, bytes });
+    return true;
+  }
+
+  if (method === 'POST' && url.pathname === '/api/ux/inspect-dir') {
+    const body = await readJsonBody(req, 16 * 1024);
+    const result = inspectLocalDirectory(String(body.path || ''));
+    sendJson(res, result.ok ? 200 : 400, result);
+    return true;
+  }
+
+  if (method === 'POST' && (url.pathname === '/api/ux/open-file' || url.pathname === '/api/open-file')) {
+    const body = await readJsonBody(req, 16 * 1024);
+    const targetPath = expandLocalPath(String(body.path || ''));
+    const line = Number.isInteger(Number(body.line)) && Number(body.line) > 0 ? Number(body.line) : null;
+    const editor = String(body.editor || 'default');
+    if (!targetPath || !existsSync(targetPath)) {
+      sendJson(res, 404, { ok: false, error: '文件或目录不存在' });
+      return true;
+    }
+    const safeTarget = line ? `${targetPath}:${line}` : targetPath;
+    const [cmd, cmdArgs]: [string, string[]] = editor === 'code'
+      ? ['code', ['-g', safeTarget]]
+      : editor === 'cursor'
+        ? ['cursor', ['-g', safeTarget]]
+        : editor === 'finder'
+          ? (process.platform === 'darwin' ? ['open', ['-R', targetPath]] : ['xdg-open', [dirname(targetPath)]])
+          : (process.platform === 'darwin' ? ['open', [targetPath]] : (process.platform === 'win32' ? ['cmd', ['/c', 'start', '', targetPath]] : ['xdg-open', [targetPath]]));
+    execFile(cmd, cmdArgs, { timeout: 4000 }, () => {});
+    sendJson(res, 200, { ok: true, path: targetPath, line, editor });
+    return true;
+  }
+
+  return false;
+}

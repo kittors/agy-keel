@@ -154,6 +154,8 @@ export function normalizeConfig(raw: unknown = {}): KeelConfig {
       messageEdit: asBool(ux.messageEdit, DEFAULT_CONFIG.ux.messageEdit),
       fileContextMenu: asBool(ux.fileContextMenu, DEFAULT_CONFIG.ux.fileContextMenu),
       folderDropProject: asBool(ux.folderDropProject, DEFAULT_CONFIG.ux.folderDropProject),
+      folderDropPinTop: asBool(ux.folderDropPinTop, DEFAULT_CONFIG.ux.folderDropPinTop),
+      sshPasteParse: asBool(ux.sshPasteParse, DEFAULT_CONFIG.ux.sshPasteParse),
       pasteCollapse: asBool(ux.pasteCollapse, DEFAULT_CONFIG.ux.pasteCollapse),
       pasteCollapseThreshold: clampInt(ux.pasteCollapseThreshold, 500, 32000, DEFAULT_CONFIG.ux.pasteCollapseThreshold),
       sessionFullTextSearch: asBool(ux.sessionFullTextSearch, DEFAULT_CONFIG.ux.sessionFullTextSearch),

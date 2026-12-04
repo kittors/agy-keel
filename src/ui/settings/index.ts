@@ -53,7 +53,8 @@ export function renderSettingsViewHtml({
             <button type="button" role="tab" data-cat-tab="modules" aria-selected="true">模块</button>
             <button type="button" role="tab" data-cat-tab="memory" aria-selected="false">守护</button>
             <button type="button" role="tab" data-cat-tab="spotlight" aria-selected="false">聚光灯</button>
-            <button type="button" role="tab" data-cat-tab="prefs" aria-selected="false">偏好</button>
+            <button type="button" role="tab" data-cat-tab="enhance" aria-selected="false">增强</button>
+            <button type="button" role="tab" data-cat-tab="appearance" aria-selected="false">外观</button>
           </div>
         </div>
         <p class="st-lead">按需加载的 Antigravity 统一微核：内存守护、会话聚光灯、增量用量与工作区增强，关闭即零占用。</p>

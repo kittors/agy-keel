@@ -9,7 +9,8 @@ import type { SqliteDb } from './sqlite.ts';
 const MAX_CHECKPOINTS_PER_BUCKET = 48;
 const MAX_SAVED_BUCKETS = 32;
 const RESET_SHIFT_TOLERANCE_MS = 5 * 60_000;
-const REBOUND_THRESHOLD = 0.002;
+const REBOUND_THRESHOLD = 0.08;
+const REBOUND_FULL_THRESHOLD = 0.05;
 const MIN_CHECKPOINT_INTERVAL_MS = 3 * 60_000;
 
 export interface ActiveInterval {
@@ -186,6 +187,45 @@ export function computeAccountActiveIntervals(
   return { intervals, switchedInWindow };
 }
 
+function isRealQuotaRebound(prevFrac: number | null, nextFrac: number): boolean {
+  if (prevFrac == null) return false;
+  const gain = nextFrac - prevFrac;
+  return gain >= REBOUND_THRESHOLD || (nextFrac >= 0.99 && gain >= REBOUND_FULL_THRESHOLD);
+}
+
+function sanitizeLegacyFalseRebounds(prev: LocalQuotaSample | undefined): {
+  checkpoints: QuotaCheckpoint[];
+  reboundAtMs: number | null;
+  cleaned: boolean;
+} {
+  const rawCps = Array.isArray(prev?.checkpoints) ? [...prev.checkpoints] : [];
+  let reboundAtMs = Number.isFinite(prev?.reboundAtMs) ? Number(prev!.reboundAtMs) : null;
+  let cleaned = false;
+  const nextCps: QuotaCheckpoint[] = [];
+  let lastValidReboundMs: number | null = null;
+
+  for (let i = 0; i < rawCps.length; i++) {
+    const cp = rawCps[i];
+    if (cp?.event === 'quota_rebound') {
+      const prevCp = i > 0 ? rawCps[i - 1] : null;
+      const prevF = typeof prevCp?.fraction === 'number' ? prevCp.fraction : null;
+      const curF = typeof cp.fraction === 'number' ? cp.fraction : null;
+      if (prevF != null && curF != null && !isRealQuotaRebound(prevF, curF)) {
+        // 旧版 0.2% 阈值把服务端正常微抖动误标为重置且清零了后续已耗：直接剔除误标点并自愈
+        cleaned = true;
+        continue;
+      }
+      if (Number.isFinite(cp.tsMs)) lastValidReboundMs = Number(cp.tsMs);
+    } else if (cleaned && Number(cp?.observedTokens || 0) < Number(nextCps[nextCps.length - 1]?.observedTokens || 0)) {
+      // 误标重置后紧跟的截断已耗检查点一并丢弃，避免污染新段
+      continue;
+    }
+    nextCps.push(cp);
+  }
+  if (cleaned) reboundAtMs = lastValidReboundMs;
+  return { checkpoints: nextCps, reboundAtMs, cleaned };
+}
+
 export function recordQuotaSampleBatch(
   appDataDir: string,
   email: string,
@@ -219,26 +259,32 @@ export function recordQuotaSampleBatch(
     const prev = byId.get(id);
     const prevReset = Number.isFinite(prev?.resetTimeMs) ? Number(prev?.resetTimeMs) : null;
     const nextReset = Number.isFinite(e.resetTimeMs) ? Number(e.resetTimeMs) : null;
-    const prevFrac = typeof prev?.lastFraction === 'number' && Number.isFinite(prev.lastFraction) ? prev.lastFraction : null;
-    const prevCps = Array.isArray(prev?.checkpoints) ? [...prev.checkpoints] : [];
+    const sanitized = sanitizeLegacyFalseRebounds(prev);
+    if (sanitized.cleaned) dirty = true;
+    const prevCps = sanitized.checkpoints;
     const lastCp = prevCps[prevCps.length - 1];
+    const prevFrac = typeof lastCp?.fraction === 'number' && Number.isFinite(lastCp.fraction)
+      ? lastCp.fraction
+      : (typeof prev?.lastFraction === 'number' && Number.isFinite(prev.lastFraction) ? prev.lastFraction : null);
 
     const resetShifted = Boolean(
       prevReset && nextReset && Math.abs(nextReset - prevReset) > RESET_SHIFT_TOLERANCE_MS
     ) || Boolean(prevReset && !nextReset && e.fraction >= 0.999);
 
-    let epochId = Number.isInteger(prev?.epochId) ? Number(prev!.epochId) : 1;
-    let reboundAtMs = Number.isFinite(prev?.reboundAtMs) ? Number(prev!.reboundAtMs) : null;
+    let epochId = Number.isInteger(lastCp?.epochId)
+      ? Number(lastCp!.epochId)
+      : (Number.isInteger(prev?.epochId) ? Number(prev!.epochId) : 1);
+    let reboundAtMs = sanitized.reboundAtMs;
     let checkpoints = prevCps;
-    let event: QuotaCheckpoint['event'] = prev ? 'normal' : 'init';
+    let event: QuotaCheckpoint['event'] = prevCps.length ? 'normal' : 'init';
 
     if (resetShifted) {
       epochId = 1;
       reboundAtMs = null;
       checkpoints = [];
       event = 'reset_time_shift';
-    } else if (prevFrac != null && e.fraction > prevFrac + REBOUND_THRESHOLD) {
-      // 同周期内剩余额度突然回升（官方补偿/提前重置/滚动回充）
+    } else if (isRealQuotaRebound(prevFrac, e.fraction)) {
+      // 同周期内剩余额度大幅回升（>= 8% 或回满 >= 99% 且涨幅 >= 5%）：仅切分估算纪元，绝不截断展示已耗
       epochId += 1;
       reboundAtMs = nowMs;
       event = 'quota_rebound';
@@ -259,15 +305,13 @@ export function recordQuotaSampleBatch(
       || (reqDelta > 0 && ageMs >= MIN_CHECKPOINT_INTERVAL_MS);
 
     if (shouldAppend) {
-      // 中途检测到额度回升（quota_rebound）时，此刻成为新纪元起点，重置后已耗从 0 起算
-      const isReboundOrigin = event === 'quota_rebound';
       checkpoints.push({
         tsMs: nowMs,
         fraction: e.fraction,
         resetTimeMs: nextReset,
-        observedTokens: isReboundOrigin ? 0 : e.observedTokens,
-        observedCost: isReboundOrigin ? 0 : Number(e.observedCost.toFixed(4)),
-        observedRequests: isReboundOrigin ? 0 : e.observedRequests,
+        observedTokens: e.observedTokens,
+        observedCost: Number(e.observedCost.toFixed(4)),
+        observedRequests: e.observedRequests,
         epochId,
         event
       });
@@ -318,7 +362,8 @@ export function resolveEffectiveWindowStart(
   const reboundAtMs = sameReset && rawRebound && rawRebound > cycleStartMs && rawRebound <= nowMs ? rawRebound : null;
   return {
     cycleStartMs,
-    effectiveStartMs: reboundAtMs || cycleStartMs,
+    // 展示用已耗永远以完整周期起点为准，绝不因中途微抖动或重置事件截断本周期已耗
+    effectiveStartMs: cycleStartMs,
     resetDetected: Boolean(reboundAtMs),
     reboundAtMs
   };

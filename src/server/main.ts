@@ -21,6 +21,7 @@ import { findSidecarPreloadJs, safeTokenEquals, sendJson, watchParentExit } from
 import { handleConfigAndSystemRoutes } from './routes-config.ts';
 import { handleMemoryAndSpotlightRoutes } from './routes-memory.ts';
 import { handleTelemetryRoutes } from './routes-telemetry.ts';
+import { handleUxRoutes } from './routes-ux.ts';
 import type { RouteContext, RouteHandler } from './types.ts';
 
 export { watchParentExit };
@@ -53,6 +54,7 @@ export interface KeelMicrokernelInstance {
 }
 
 const ROUTE_HANDLERS: RouteHandler[] = [
+  handleUxRoutes,
   handleConfigAndSystemRoutes,
   handleMemoryAndSpotlightRoutes,
   handleTelemetryRoutes

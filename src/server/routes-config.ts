@@ -1,14 +1,10 @@
 import { execFile } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { exportConfigBundle, parseImportedConfigBundle } from '../core/config.ts';
 import {
   createDirectCdpLauncher,
   inspectDirectCdpLauncher,
   removeDirectCdpLauncher
 } from '../core/launcher.ts';
-import { PASTE_ATTACHMENT_DIR } from '../core/paths.ts';
 import { buildRemoteClientSlice } from '../modules/workspace/enhancer-manifest.ts';
 import { readJsonBody, readRawBody, sendHtml, sendJson } from './http-utils.ts';
 import type { RouteContext } from './types.ts';
@@ -129,42 +125,6 @@ export async function handleConfigAndSystemRoutes(ctx: RouteContext): Promise<bo
     const args = process.platform === 'win32' ? ['/c', 'start', '', rawUrl] : [rawUrl];
     execFile(opener, args, { timeout: 4000 }, () => {});
     sendJson(res, 200, { ok: true, url: rawUrl });
-    return true;
-  }
-
-  if (method === 'POST' && url.pathname === '/api/open-file') {
-    const body = await readJsonBody(req);
-    const targetPath = String(body.path || '').trim();
-    const line = Number.isInteger(Number(body.line)) && Number(body.line) > 0 ? Number(body.line) : null;
-    const editor = String(body.editor || 'default');
-    if (!targetPath || !existsSync(targetPath)) {
-      sendJson(res, 404, { ok: false, error: '文件不存在' });
-      return true;
-    }
-    const safeTarget = line ? `${targetPath}:${line}` : targetPath;
-    const [cmd, cmdArgs]: [string, string[]] = editor === 'code'
-      ? ['code', ['-g', safeTarget]]
-      : editor === 'cursor'
-        ? ['cursor', ['-g', safeTarget]]
-        : editor === 'finder'
-          ? ['open', ['-R', targetPath]]
-          : ['open', [targetPath]];
-    execFile(cmd, cmdArgs, { timeout: 4000 }, () => {});
-    sendJson(res, 200, { ok: true, path: targetPath, editor });
-    return true;
-  }
-
-  if (method === 'POST' && url.pathname === '/api/paste-attachment') {
-    const body = await readJsonBody(req, 4 * 1024 * 1024);
-    const content = String(body.content || '');
-    if (!content) {
-      sendJson(res, 400, { ok: false, error: 'Empty content' });
-      return true;
-    }
-    mkdirSync(PASTE_ATTACHMENT_DIR, { recursive: true, mode: 0o700 });
-    const filePath = join(PASTE_ATTACHMENT_DIR, `paste-${Date.now()}-${randomUUID().slice(0, 8)}.txt`);
-    writeFileSync(filePath, content, { mode: 0o600 });
-    sendJson(res, 200, { ok: true, path: filePath, bytes: Buffer.byteLength(content, 'utf8') });
     return true;
   }
 

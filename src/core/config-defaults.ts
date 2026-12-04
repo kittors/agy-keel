@@ -106,6 +106,8 @@ export const DEFAULT_CONFIG: KeelConfig = Object.freeze({
     messageEdit: true,
     fileContextMenu: true,
     folderDropProject: true,
+    folderDropPinTop: false,
+    sshPasteParse: true,
     pasteCollapse: false,
     pasteCollapseThreshold: 2000,
     sessionFullTextSearch: true,

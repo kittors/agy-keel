@@ -188,11 +188,24 @@ test('mid-cycle quota rebound invalidates old estimate and recovers cleanly via 
     recordQuotaSampleBatch(dir, email, [{ bucketId, groupName: 'Gemini', window: 'weekly', fraction: 0.72, resetTimeMs: resetMs, observedTokens: 140_000_000, observedCost: 56, observedRequests: 28 }], false, baseMs + 300_000);
     recordQuotaSampleBatch(dir, email, [{ bucketId, groupName: 'Gemini', window: 'weekly', fraction: 0.64, resetTimeMs: resetMs, observedTokens: 180_000_000, observedCost: 72, observedRequests: 36 }], false, baseMs + 600_000);
 
-    // 阶段 2：中途官方补偿/提前重置，余量突然从 64% 回升到 95%
+    // 阶段 1.5：模拟服务端正常 +0.55% 缓存抖动（0.64 -> 0.6455），绝不能误判为重置
+    const jitterMap = recordQuotaSampleBatch(
+      dir,
+      email,
+      [{ bucketId, groupName: 'Gemini', window: 'weekly', fraction: 0.6455, resetTimeMs: resetMs, observedTokens: 180_500_000, observedCost: 72.2, observedRequests: 37 }],
+      false,
+      baseMs + 750_000
+    );
+    const afterJitter = jitterMap.get(`${email}::${bucketId}`);
+    assert.ok(afterJitter);
+    assert.equal(afterJitter.reboundAtMs, null);
+    assert.equal(afterJitter.epochId, 1);
+
+    // 阶段 2：真正的大幅官方补偿/提前重置（+30%：从 64.55% 回升到 95%）
     const afterReboundMap = recordQuotaSampleBatch(
       dir,
       email,
-      [{ bucketId, groupName: 'Gemini', window: 'weekly', fraction: 0.95, resetTimeMs: resetMs, observedTokens: 180_000_000, observedCost: 72, observedRequests: 36 }],
+      [{ bucketId, groupName: 'Gemini', window: 'weekly', fraction: 0.95, resetTimeMs: resetMs, observedTokens: 180_500_000, observedCost: 72.2, observedRequests: 37 }],
       false,
       baseMs + 900_000
     );
@@ -202,32 +215,32 @@ test('mid-cycle quota rebound invalidates old estimate and recovers cleanly via 
     assert.equal(sampleAfterRebound.epochId, 2);
     const reboundCp = sampleAfterRebound.checkpoints?.[sampleAfterRebound.checkpoints.length - 1];
     assert.equal(reboundCp?.event, 'quota_rebound');
-    assert.equal(reboundCp?.observedTokens, 0);
+    assert.equal(reboundCp?.observedTokens, 180_500_000);
 
-    // 重置刚发生时（即使旧 epoch 有 2 段），必须隐藏旧估算并返回 reset_resampling
+    // 重置刚发生时（即使旧 epoch 有 2 段），静默隐藏不稳定满额估算
     const estDuringReset = estimateQuotaCapacity({
       windowKind: 'weekly',
       sampleEntry: sampleAfterRebound,
       curFrac: 0.95,
-      curTok: 0,
-      curCost: 0,
-      curReqs: 0,
+      curTok: 180_500_000,
+      curCost: 72.2,
+      curReqs: 37,
       hasMidCycleReset: true
     });
     assert.equal(estDuringReset.estStatus, 'reset_resampling');
     assert.equal(estDuringReset.estCapTokens, null);
     assert.equal(estDuringReset.resetDetected, true);
 
-    // 阶段 3：重置后产生 2 个新纪元干净段（0.95 -> 0.90 耗 15M/5次，0.90 -> 0.84 耗 18M/6次，新真实满额 300M）
-    recordQuotaSampleBatch(dir, email, [{ bucketId, groupName: 'Gemini', window: 'weekly', fraction: 0.90, resetTimeMs: resetMs, observedTokens: 15_000_000, observedCost: 6, observedRequests: 5 }], false, baseMs + 1_200_000);
-    const recoveredMap = recordQuotaSampleBatch(dir, email, [{ bucketId, groupName: 'Gemini', window: 'weekly', fraction: 0.84, resetTimeMs: resetMs, observedTokens: 33_000_000, observedCost: 13.2, observedRequests: 11 }], false, baseMs + 1_500_000);
+    // 阶段 3：重置后继续累加真实已耗，产生 2 个新纪元干净段（+15M/5次、+18M/6次，新真实满额 300M）
+    recordQuotaSampleBatch(dir, email, [{ bucketId, groupName: 'Gemini', window: 'weekly', fraction: 0.90, resetTimeMs: resetMs, observedTokens: 195_500_000, observedCost: 78.2, observedRequests: 42 }], false, baseMs + 1_200_000);
+    const recoveredMap = recordQuotaSampleBatch(dir, email, [{ bucketId, groupName: 'Gemini', window: 'weekly', fraction: 0.84, resetTimeMs: resetMs, observedTokens: 213_500_000, observedCost: 85.4, observedRequests: 48 }], false, baseMs + 1_500_000);
     const estRecovered = estimateQuotaCapacity({
       windowKind: 'weekly',
       sampleEntry: recoveredMap.get(`${email}::${bucketId}`),
       curFrac: 0.84,
-      curTok: 33_000_000,
-      curCost: 13.2,
-      curReqs: 11,
+      curTok: 213_500_000,
+      curCost: 85.4,
+      curReqs: 48,
       hasMidCycleReset: true
     });
     assert.equal(estRecovered.estStatus, 'ready');
@@ -358,10 +371,9 @@ test('account timeline isolates intervals, tolerates cycle-edge switch, migrates
   assert.equal(pulseEst.cleanSegments, 0);
   assert.notEqual(pulseEst.estMethod, 'segment_median');
 
-  // 场景 E：验证前端 A1 状态文案已完整就位
+  // 场景 E：验证前端仅展示干净客观数据，绝不输出令人迷惑的重置/采样状态文案
   const uiScript = renderAuxClientQuotaScript();
-  assert.ok(uiScript.includes('reset_resampling'));
-  assert.ok(uiScript.includes('检测到额度重置 · 重新采样中'));
-  assert.ok(uiScript.includes('采样估算中'));
-  assert.ok(readFileSync(join(process.cwd(), 'src/ui/aux-panel/client-quota.ts'), 'utf8').includes('segment_median'));
+  assert.equal(uiScript.includes('检测到额度重置'), false);
+  assert.equal(uiScript.includes('采样估算中'), false);
+  assert.ok(uiScript.includes('估算满额 '));
 });

@@ -84,6 +84,8 @@ export interface WorkspaceUxConfig {
   messageEdit: boolean;
   fileContextMenu: boolean;
   folderDropProject: boolean;
+  folderDropPinTop: boolean;
+  sshPasteParse: boolean;
   pasteCollapse: boolean;
   pasteCollapseThreshold: number;
   sessionFullTextSearch: boolean;

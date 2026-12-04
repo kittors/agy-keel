@@ -27,7 +27,10 @@ export const CLIENT_INLINE_SLICE_PARTS: Record<string, readonly string[]> = {
 };
 
 export const CLIENT_REMOTE_SLICE_PARTS: Record<string, readonly string[]> = {
-  ux: ['ux/index.ts']
+  ux: ['ux/index.ts'],
+  'ux-file-menu': ['ux/file-menu.ts'],
+  'ux-input': ['ux/input-helpers.ts'],
+  'ux-folder-drop': ['ux/folder-drop.ts']
 };
 
 export const CLIENT_SLICE_PARTS: Record<string, readonly string[]> = {
@@ -218,7 +221,12 @@ export function buildClientInjectionBundle({
   const activeSlices: string[] = [];
   if (config?.modules?.spotlight && config?.spotlight?.syncNativeSidebar !== false) activeSlices.push('spotlight');
   if (config?.modules?.composerIndicators) activeSlices.push('composer');
-  if (config?.modules?.workspaceUx) activeSlices.push('ux');
+  if (config?.modules?.workspaceUx) {
+    activeSlices.push('ux');
+    if (config?.ux?.fileContextMenu !== false) activeSlices.push('ux-file-menu');
+    if (config?.ux?.sshPasteParse !== false || config?.ux?.pasteCollapse) activeSlices.push('ux-input');
+    if (config?.ux?.folderDropProject !== false) activeSlices.push('ux-folder-drop');
+  }
   if (config?.modules?.i18n && config?.language !== 'en-US') activeSlices.push('i18n');
 
   const inlineSlices = activeSlices.filter(s => s in CLIENT_INLINE_SLICE_PARTS);
