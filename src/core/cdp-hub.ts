@@ -26,11 +26,18 @@ function toMb(bytes: unknown): number {
   return Number((n / (1024 * 1024)).toFixed(1));
 }
 
+export interface RemoteSlicePayload {
+  name: string;
+  hash: string;
+  getCode: () => string;
+}
+
 export interface BundlePayload {
   hash?: string;
   code?: string;
   getCode?: () => string;
   statePatch?: Record<string, unknown> | null;
+  remoteSlices?: RemoteSlicePayload[];
 }
 
 export type BundleProvider = () => BundlePayload | Promise<BundlePayload>;
@@ -222,6 +229,40 @@ export function createSharedCdpHub({ portFile = resolveDevToolsPortFile() } = {}
       return lazyCode;
     };
 
+    const remoteList = Array.isArray(bundle.remoteSlices) ? bundle.remoteSlices : [];
+    const syncRemoteOnSession = async (
+      send: <T = Record<string, unknown>>(method: string, params?: Record<string, unknown>) => Promise<T>
+    ): Promise<number> => {
+      const curRes = await send<{ result?: { value?: Record<string, string> } }>('Runtime.evaluate', {
+        expression: 'window.__AGY_KEEL__?.getRemoteSliceMap?.() || {}',
+        returnByValue: true
+      });
+      const loaded = curRes?.result?.value && typeof curRes.result.value === 'object' ? curRes.result.value : {};
+      const wanted = new Map(remoteList.map(r => [r.name, r]));
+      let changed = 0;
+      for (const oldName of Object.keys(loaded)) {
+        if (!wanted.has(oldName)) {
+          await send('Runtime.evaluate', {
+            expression: `window.__AGY_KEEL__?.unregisterSlice?.(${JSON.stringify(oldName)})`,
+            returnByValue: true
+          });
+          changed++;
+        }
+      }
+      for (const slice of remoteList) {
+        if (!force && loaded[slice.name] === slice.hash) continue;
+        const sliceCode = slice.getCode();
+        if (!sliceCode) continue;
+        await send('Runtime.evaluate', {
+          expression: `${sliceCode}\nwindow.__AGY_KEEL__?.markRemoteSlice?.(${JSON.stringify(slice.name)},${JSON.stringify(slice.hash)});`,
+          awaitPromise: false,
+          returnByValue: true
+        });
+        changed++;
+      }
+      return changed;
+    };
+
     let synced = 0;
     for (const target of hubTargets) {
       if (!target.webSocketDebuggerUrl) continue;
@@ -239,12 +280,14 @@ export function createSharedCdpHub({ portFile = resolveDevToolsPortFile() } = {}
               });
               lastPatchByTarget.set(target.id, patchJson);
             }
+            if (await syncRemoteOnSession(send) > 0) synced++;
             return;
           }
           const code = resolveCode();
           if (!code) return;
           await send('Runtime.evaluate', { expression: code, awaitPromise: false, returnByValue: true });
           if (patchJson) lastPatchByTarget.set(target.id, patchJson);
+          await syncRemoteOnSession(send);
           synced++;
         }, 4000);
       } catch {}

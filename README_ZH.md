@@ -96,8 +96,8 @@ agy plugin install https://github.com/kittors/agy-keel
 sha256sum -c SHA256SUMS.txt
 
 # 解压并安装到 ~/.gemini/config/plugins/agy-keel
-tar -xzf agy-keel-v0.2.3.tar.gz
-cd agy-keel-v0.2.3
+tar -xzf agy-keel-v0.2.4.tar.gz
+cd agy-keel-v0.2.4
 sh ./install.sh
 ```
 

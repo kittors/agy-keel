@@ -11,7 +11,7 @@ export const CLIENT_SRC_DIR = join(PLUGIN_ROOT, 'src', 'client');
 
 export const CLIENT_SHELL_PARTS = ['shell/styles.ts', 'shell/drawer.ts', 'shell/core.ts'] as const;
 
-export const CLIENT_SLICE_PARTS: Record<string, readonly string[]> = {
+export const CLIENT_INLINE_SLICE_PARTS: Record<string, readonly string[]> = {
   spotlight: [
     'spotlight/styles.ts',
     'spotlight/state.ts',
@@ -23,8 +23,16 @@ export const CLIENT_SLICE_PARTS: Record<string, readonly string[]> = {
     'spotlight/index.ts'
   ],
   composer: ['composer/styles.ts', 'composer/popovers.ts', 'composer/index.ts'],
-  ux: ['ux/index.ts'],
   i18n: ['i18n/index.ts']
+};
+
+export const CLIENT_REMOTE_SLICE_PARTS: Record<string, readonly string[]> = {
+  ux: ['ux/index.ts']
+};
+
+export const CLIENT_SLICE_PARTS: Record<string, readonly string[]> = {
+  ...CLIENT_INLINE_SLICE_PARTS,
+  ...CLIENT_REMOTE_SLICE_PARTS
 };
 
 const compiledCache = new Map<string, string>();
@@ -162,6 +170,14 @@ export function assembleClientGroup(relPaths: readonly string[], { wrapIife = tr
   return result;
 }
 
+export function buildRemoteClientSlice(name: string): { name: string; hash: string; code: string; bytes: number } | null {
+  const parts = CLIENT_REMOTE_SLICE_PARTS[name];
+  if (!parts || parts.length === 0) return null;
+  const code = assembleClientGroup(parts, { wrapIife: true, compact: true });
+  const hash = createHash('sha256').update(name).update(code).digest('hex').slice(0, 12);
+  return { name, hash, code, bytes: Buffer.byteLength(code, 'utf8') };
+}
+
 export function clearClientBundleCache(): void {
   if (compiledEvictTimer) { clearTimeout(compiledEvictTimer); compiledEvictTimer = null; }
   compiledCache.clear();
@@ -205,15 +221,17 @@ export function buildClientInjectionBundle({
   if (config?.modules?.workspaceUx) activeSlices.push('ux');
   if (config?.modules?.i18n && config?.language !== 'en-US') activeSlices.push('i18n');
 
+  const inlineSlices = activeSlices.filter(s => s in CLIENT_INLINE_SLICE_PARTS);
+  const remoteSliceNames = activeSlices.filter(s => s in CLIENT_REMOTE_SLICE_PARTS);
   const customCss = readCustomCssIfEnabled(config);
-  const metaKey = `${pluginVersion}|${sidecarBaseUrl}|${authToken}|${activeSlices.join(',')}|${customCss}`;
+  const metaKey = `${pluginVersion}|${sidecarBaseUrl}|${authToken}|${inlineSlices.join(',')}|${customCss}`;
 
   let shellSource = '';
   let sliceSources: string[] = [];
   const loadSources = (): void => {
     if (shellSource) return;
     shellSource = assembleClientGroup(CLIENT_SHELL_PARTS, { wrapIife: true, compact: true });
-    sliceSources = activeSlices.map(s => assembleClientGroup(CLIENT_SLICE_PARTS[s], { wrapIife: true, compact: true }));
+    sliceSources = inlineSlices.map(s => assembleClientGroup(CLIENT_INLINE_SLICE_PARTS[s], { wrapIife: true, compact: true }));
   };
 
   let hash = lazyCode ? (hashOnlyCache.get(metaKey) || '') : '';
@@ -225,13 +243,22 @@ export function buildClientInjectionBundle({
       .update(String(authToken || ''))
       .update(shellSource)
       .update(sliceSources.join('\n'))
-      .update(JSON.stringify(activeSlices))
+      .update(JSON.stringify(inlineSlices))
       .update(customCss)
       .digest('hex')
       .slice(0, 16);
     if (hashOnlyCache.size > 8) hashOnlyCache.clear();
     hashOnlyCache.set(metaKey, hash);
   }
+
+  const remoteSlices = remoteSliceNames.map(name => {
+    const built = buildRemoteClientSlice(name)!;
+    return {
+      name,
+      hash: `${pluginVersion}:${built.hash}`,
+      getCode: () => buildRemoteClientSlice(name)?.code || ''
+    };
+  });
 
   const statePatch = {
     config,
@@ -246,7 +273,7 @@ export function buildClientInjectionBundle({
 
   const buildCode = (): string => {
     loadSources();
-    const dict = activeSlices.includes('i18n') ? loadMergedZhDict() : null;
+    const dict = inlineSlices.includes('i18n') ? loadMergedZhDict() : null;
     const bootstrapConfig = {
       version: pluginVersion,
       baseUrl: sidecarBaseUrl,
@@ -266,6 +293,8 @@ export function buildClientInjectionBundle({
   return {
     hash,
     activeSlices,
+    inlineSlices,
+    remoteSlices,
     shellBytes: lazyCode ? 0 : Buffer.byteLength(shellSource, 'utf8'),
     totalBytes: lazyCode ? 0 : Buffer.byteLength(code, 'utf8'),
     statePatch,

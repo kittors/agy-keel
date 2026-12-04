@@ -2,7 +2,11 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { normalizeConfig } from '../src/core/config.ts';
-import { buildClientInjectionBundle } from '../src/modules/workspace/enhancer-manifest.ts';
+import {
+  buildClientInjectionBundle,
+  buildRemoteClientSlice,
+  CLIENT_REMOTE_SLICE_PARTS
+} from '../src/modules/workspace/enhancer-manifest.ts';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const MAX_TS_LINES = 400;
@@ -116,6 +120,23 @@ try {
   errors.push(`Generated client bundle syntax error: ${err instanceof Error ? err.message : String(err)}`);
 }
 
+let remoteCount = 0;
+let remoteTotalBytes = 0;
+for (const name of Object.keys(CLIENT_REMOTE_SLICE_PARTS)) {
+  const slice = buildRemoteClientSlice(name);
+  if (!slice) { errors.push(`Failed to compile remote slice: ${name}`); continue; }
+  remoteCount++;
+  remoteTotalBytes += slice.bytes;
+  if (slice.bytes > 32 * 1024) {
+    errors.push(`Remote slice "${name}" exceeds 32 KB budget: ${slice.bytes} bytes`);
+  }
+  try {
+    new Function(slice.code);
+  } catch (err) {
+    errors.push(`Remote slice "${name}" syntax error: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
 // 4. UI 样式无左侧厚竖条校验 + 进程页禁止捕获阶段截断点击校验
 const uiFiles = tsFiles.filter(f => relative(ROOT, f).startsWith('src/ui/'));
 for (const file of uiFiles) {
@@ -151,5 +172,5 @@ if (errors.length > 0) {
 }
 
 console.log(
-  `[verify] OK · v${pkg.version} · ${tsFiles.length} TS files (max ${maxLineCount}L in ${maxLineFile}) · shell=${fullBundle.shellBytes}B · total=${fullBundle.totalBytes}B · observers=${observerCount}`
+  `[verify] OK · v${pkg.version} · ${tsFiles.length} TS files (max ${maxLineCount}L in ${maxLineFile}) · shell=${fullBundle.shellBytes}B · inline=${fullBundle.totalBytes}B · remote=${remoteCount} (${remoteTotalBytes}B) · observers=${observerCount}`
 );

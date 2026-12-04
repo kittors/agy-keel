@@ -19,6 +19,7 @@ export const TAB_ID = 'sidecar__' + SIDECAR_ID + '__/';
 
 export interface ShellRuntime {
   slices: Map<string, KeelClientSlice>;
+  remoteSliceHashes: Map<string, string>;
   tickHandlers: Set<(state: KeelClientState, boot: KeelClientBoot | null) => void>;
   stateHandlers: Set<(state: KeelClientState, boot: KeelClientBoot | null) => void>;
   fastMutateHandlers: Map<string | FastMutateCallback, FastMutateCallback>;
@@ -51,6 +52,7 @@ const initialSettingsActive = Boolean(
 
 export const shellRt: ShellRuntime = {
   slices: new Map(),
+  remoteSliceHashes: new Map(),
   tickHandlers: new Set(),
   stateHandlers: new Set(),
   fastMutateHandlers: new Map(),

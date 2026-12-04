@@ -15,6 +15,7 @@ import {
   parseIsoMs,
   type TranscriptState
 } from './transcript-parser.ts';
+import { locateLastUserTurn, readFirstPromptTitle } from './transcript-seek.ts';
 
 export { finalizeTranscriptState, parseTranscriptText };
 
@@ -113,11 +114,11 @@ export function createSessionTracker({
     if (!entry || st.size < entry.byteOffset) {
       const state = createTranscriptState();
       if (st.size > 384 * 1024) {
-        feedFileRange(state, filePath, 0, Math.min(8 * 1024, st.size), { fallbackMs: st.mtimeMs, lang });
-        state.remainder = '';
-        const tailLen = Math.min(256 * 1024, st.size);
-        const tailStart = Math.max(0, st.size - tailLen);
-        feedFileRange(state, filePath, tailStart, st.size - tailStart, { fallbackMs: st.mtimeMs, lang });
+        const firstTitle = readFirstPromptTitle(filePath, st.size);
+        if (firstTitle) state.firstPromptTitle = firstTitle;
+        const located = locateLastUserTurn(filePath, st.size);
+        state.turnCount = located.priorTurnCount;
+        feedFileRange(state, filePath, located.lastTurnOffset, st.size - located.lastTurnOffset, { fallbackMs: st.mtimeMs, lang });
       } else {
         feedFileRange(state, filePath, 0, st.size, { fallbackMs: st.mtimeMs, lang });
       }

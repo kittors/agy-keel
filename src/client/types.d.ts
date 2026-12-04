@@ -77,6 +77,9 @@ export interface KeelClientApi {
   isSettingsOpen(): boolean;
   getHostHandles(): HostHandles;
   registerSlice(name: string, slice: KeelClientSlice): void;
+  unregisterSlice(name: string): void;
+  markRemoteSlice(name: string, hash: string): void;
+  getRemoteSliceMap(): Record<string, string>;
   registerFastMutate(fnOrKey: FastMutateCallback | string, maybeFn?: FastMutateCallback): void;
   unregisterFastMutate(fnOrKey: FastMutateCallback | string): void;
   applyState(patch: Partial<KeelClientState>): void;

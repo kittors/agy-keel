@@ -106,11 +106,33 @@ function scheduleTick(): void {
 }
 shellRt.scheduleTick = scheduleTick;
 
+function unregisterSlice(name: string): void {
+  const prev = shellRt.slices.get(name);
+  if (prev) {
+    if (typeof prev.onTick === 'function') shellRt.tickHandlers.delete(prev.onTick);
+    if (typeof prev.onState === 'function') shellRt.stateHandlers.delete(prev.onState);
+    try { prev.dispose?.(); } catch {}
+    shellRt.slices.delete(name);
+  }
+  shellRt.remoteSliceHashes.delete(name);
+}
+
 function registerSlice(name: string, slice: KeelClientSlice): void {
+  unregisterSlice(name);
   shellRt.slices.set(name, slice);
   if (typeof slice?.onTick === 'function') shellRt.tickHandlers.add(slice.onTick);
   if (typeof slice?.onState === 'function') shellRt.stateHandlers.add(slice.onState);
   if (shellRt.boot && typeof slice?.init === 'function') { try { slice.init(api, shellRt.boot, shellRt.state); } catch {} }
+}
+
+function markRemoteSlice(name: string, hash: string): void {
+  if (name && hash) shellRt.remoteSliceHashes.set(name, hash);
+}
+
+function getRemoteSliceMap(): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of shellRt.remoteSliceHashes.entries()) out[k] = v;
+  return out;
 }
 
 function applyState(patch: Partial<KeelClientState>): void {
@@ -198,6 +220,9 @@ const api: KeelClientApi = {
   isSettingsOpen: () => Boolean(shellRt.settingsActive),
   getHostHandles: findHostHandles,
   registerSlice,
+  unregisterSlice,
+  markRemoteSlice,
+  getRemoteSliceMap,
   registerFastMutate(fnOrKey: FastMutateCallback | string, maybeFn?: FastMutateCallback): void {
     if (typeof fnOrKey === 'function') shellRt.fastMutateHandlers.set(fnOrKey, fnOrKey);
     else if (typeof fnOrKey === 'string' && typeof maybeFn === 'function') shellRt.fastMutateHandlers.set(fnOrKey, maybeFn);
@@ -241,6 +266,7 @@ const api: KeelClientApi = {
     shellRt.stateHandlers.clear();
     shellRt.fastMutateHandlers.clear();
     shellRt.slices.clear();
+    shellRt.remoteSliceHashes.clear();
   }
 };
 

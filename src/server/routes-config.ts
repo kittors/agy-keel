@@ -9,6 +9,7 @@ import {
   removeDirectCdpLauncher
 } from '../core/launcher.ts';
 import { PASTE_ATTACHMENT_DIR } from '../core/paths.ts';
+import { buildRemoteClientSlice } from '../modules/workspace/enhancer-manifest.ts';
 import { readJsonBody, readRawBody, sendHtml, sendJson } from './http-utils.ts';
 import type { RouteContext } from './types.ts';
 
@@ -32,6 +33,17 @@ export async function handleConfigAndSystemRoutes(ctx: RouteContext): Promise<bo
     const embedded = url.searchParams.get('embedded') === '1';
     const { renderSettingsViewHtml } = await import('../ui/settings/index.ts');
     sendHtml(res, renderSettingsViewHtml({ authToken, version, embedded }));
+    return true;
+  }
+
+  if (method === 'GET' && url.pathname === '/api/client/slice') {
+    const name = String(url.searchParams.get('name') || '').trim();
+    const slice = name ? buildRemoteClientSlice(name) : null;
+    if (!slice) {
+      sendJson(res, 404, { ok: false, error: 'Unknown slice' });
+      return true;
+    }
+    sendJson(res, 200, { ok: true, name: slice.name, hash: slice.hash, bytes: slice.bytes, code: slice.code });
     return true;
   }
 
