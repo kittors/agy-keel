@@ -60,6 +60,8 @@ export function queryRequests(
   if (conversationId) {
     where.push('conversation_id = ?');
     params.push(conversationId);
+  } else {
+    where.push('is_duplicate = 0');
   }
   const q = String(search || '').trim();
   if (q) {

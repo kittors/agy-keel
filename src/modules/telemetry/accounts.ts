@@ -32,20 +32,38 @@ export interface SubscriptionIdentity {
 }
 
 export interface QuotaCheckpoint {
+  tsMs?: number;
   fraction?: number;
+  resetTimeMs?: number | null;
   observedTokens?: number;
   observedCost?: number;
   observedRequests?: number;
+  epochId?: number;
+  event?: 'init' | 'normal' | 'reset_time_shift' | 'quota_rebound' | 'account_switch';
 }
 
 export interface LocalQuotaSample {
   id: string;
   lastAt?: number;
-  resetTimeMs?: number;
-  lastFraction?: number;
+  resetTimeMs?: number | null;
+  lastFraction?: number | null;
   groupName?: string;
   bucketId?: string;
+  epochId?: number;
+  reboundAtMs?: number | null;
   checkpoints?: QuotaCheckpoint[];
+}
+
+export interface LiveQuotaBucketInput {
+  bucketId?: string;
+  window?: string;
+  remainingFraction?: number | null;
+  resetTimeMs?: number | null;
+}
+
+export interface LiveQuotaGroupInput {
+  displayName?: string;
+  buckets?: LiveQuotaBucketInput[];
 }
 
 export const FIVE_HOURS_MS = 5 * 3600_000;
@@ -100,9 +118,9 @@ export function loadAccountDirectory(appDataDir: string): AccountDirectory {
     } catch {}
   }
 
-  try {
-    const qPath = join(ptDir, 'quota-samples.json');
-    if (existsSync(qPath)) {
+  for (const qPath of [join(keelDir, 'quota-samples.json'), join(ptDir, 'quota-samples.json')]) {
+    try {
+      if (!existsSync(qPath)) continue;
       const parsed = JSON.parse(readFileSync(qPath, 'utf8')) as unknown;
       if (Array.isArray(parsed)) {
         for (const raw of parsed) {
@@ -113,8 +131,8 @@ export function loadAccountDirectory(appDataDir: string): AccountDirectory {
           }
         }
       }
-    }
-  } catch {}
+    } catch {}
+  }
 
   timeline.sort((a, b) => a.sinceMs - b.sinceMs);
   return { timeline, metaMap };
@@ -177,4 +195,46 @@ export function readLocalQuotaSamples(appDataDir: string): LocalQuotaSample[] {
     } catch {}
   }
   return [];
+}
+
+export function buildGroupsFromSamplesForAccount(
+  acctSamples: readonly LocalQuotaSample[],
+  now: number
+): { rawGroups: LiveQuotaGroupInput[]; lastAt: number } {
+  const latestByBucket = new Map<string, LocalQuotaSample>();
+  let lastAt = 0;
+  for (const s of acctSamples) {
+    const bId = s.id.includes('::') ? s.id.slice(s.id.indexOf('::') + 2) : s.id;
+    const prev = latestByBucket.get(bId);
+    if (!prev || (Number(s.lastAt) || 0) > (Number(prev.lastAt) || 0)) latestByBucket.set(bId, s);
+    if (Number(s.lastAt) > lastAt) lastAt = Number(s.lastAt);
+  }
+  const byPool = new Map<string, { displayName: string; buckets: LiveQuotaBucketInput[] }>();
+  for (const [bId, s] of latestByBucket.entries()) {
+    const pool = quotaPoolKeyOf('', bId);
+    if (!byPool.has(pool)) byPool.set(pool, { displayName: quotaGroupDisplayTitle('', pool), buckets: [] });
+    const lastCp = Array.isArray(s.checkpoints) && s.checkpoints.length ? s.checkpoints[s.checkpoints.length - 1] : null;
+    const resetMs = Number.isFinite(s.resetTimeMs) ? Number(s.resetTimeMs) : null;
+    const isExpired = resetMs != null && resetMs <= now;
+    const frac = isExpired ? 1 : (typeof lastCp?.fraction === 'number' ? lastCp.fraction : null);
+    byPool.get(pool)!.buckets.push({
+      bucketId: bId,
+      window: /weekly/i.test(bId) ? 'weekly' : '5h',
+      remainingFraction: frac,
+      resetTimeMs: isExpired ? null : resetMs
+    });
+  }
+  if (!byPool.has('claude')) {
+    byPool.set('claude', {
+      displayName: 'Claude 和 GPT 模型',
+      buckets: [
+        { bucketId: 'claude-weekly', window: 'weekly', remainingFraction: 1, resetTimeMs: null },
+        { bucketId: 'claude-5h', window: '5h', remainingFraction: 1, resetTimeMs: null }
+      ]
+    });
+  }
+  return {
+    rawGroups: ['gemini', 'claude', 'argon', 'other'].filter(k => byPool.has(k)).map(k => byPool.get(k)!),
+    lastAt
+  };
 }

@@ -1,6 +1,6 @@
-import type { LocalQuotaSample, TierInput } from './accounts.ts';
+import type { AccountTimelineEntry, LiveQuotaBucketInput, LiveQuotaGroupInput, LocalQuotaSample, TierInput } from './accounts.ts';
 import {
-  FIVE_HOURS_MS,
+  buildGroupsFromSamplesForAccount,
   loadAccountDirectory,
   normalizeEmail,
   quotaGroupDisplayTitle,
@@ -9,20 +9,17 @@ import {
   SEVEN_DAYS_MS,
   subscriptionIdentity
 } from './accounts.ts';
+import { estimateQuotaCapacity } from './quota-estimator.ts';
+import {
+  computeAccountActiveIntervals,
+  recordQuotaSampleBatch,
+  resolveEffectiveWindowStart,
+  syncAccountIdentityAndBackfill
+} from './quota-recorder.ts';
 import type { SqlParam } from './sqlite.ts';
 import type { TelemetryRuntimeContext } from './sync.ts';
 
-export interface LiveQuotaBucketInput {
-  bucketId?: string;
-  window?: string;
-  remainingFraction?: number | null;
-  resetTimeMs?: number | null;
-}
-
-export interface LiveQuotaGroupInput {
-  displayName?: string;
-  buckets?: LiveQuotaBucketInput[];
-}
+export type { LiveQuotaBucketInput, LiveQuotaGroupInput };
 
 export interface LiveQuotaInput {
   available?: boolean;
@@ -47,21 +44,50 @@ interface AccountCycleStats {
   cacheHitPercent: number | null;
 }
 
+function buildIntervalAccountClause(
+  timeline: readonly AccountTimelineEntry[],
+  accountEmail: string,
+  startMs: number,
+  endMs: number
+): { sql: string; params: SqlParam[]; switchedInWindow: boolean } {
+  const email = normalizeEmail(accountEmail);
+  const { intervals, switchedInWindow } = computeAccountActiveIntervals(timeline, email, startMs, endMs);
+  const params: SqlParam[] = [];
+  const timeConds: string[] = [];
+  for (const seg of intervals) {
+    timeConds.push('(ts_ms >= ? AND ts_ms <= ?)');
+    params.push(seg.startMs, seg.endMs);
+  }
+  const timeSql = timeConds.length === 1 ? timeConds[0] : `(${timeConds.join(' OR ')})`;
+  if (!email) return { sql: timeSql, params, switchedInWindow };
+  if (timeline.length > 0) {
+    // 严格限制在该账号在线区间内，仅允许命中本账号或该在线区间内未归属请求，彻底杜绝跨账号串账
+    return {
+      sql: `${timeSql} AND (account_email = ? OR account_email = '')`,
+      params: [...params, email],
+      switchedInWindow
+    };
+  }
+  return {
+    sql: `${timeSql} AND (account_email = ? OR account_email = '')`,
+    params: [...params, email],
+    switchedInWindow
+  };
+}
+
 function queryPoolWindowUsage(
   ctx: TelemetryRuntimeContext,
   poolKey: string,
   startMs: number,
   endMs: number,
-  accountEmail = ''
-): PoolWindowUsage {
+  accountEmail = '',
+  timeline: readonly AccountTimelineEntry[] = []
+): PoolWindowUsage & { switchedInWindow: boolean } {
   const store = ctx.ensureOpen();
-  if (!store) return { tokens: 0, costUsd: 0, requests: 0 };
-  const where = ['ts_ms >= ?', 'ts_ms <= ?'];
-  const params: SqlParam[] = [startMs, endMs];
-  if (accountEmail) {
-    where.push("(account_email = ? OR account_email = '')");
-    params.push(accountEmail);
-  }
+  if (!store) return { tokens: 0, costUsd: 0, requests: 0, switchedInWindow: false };
+  const scoped = buildIntervalAccountClause(timeline, accountEmail, startMs, endMs);
+  const where = ['is_duplicate = 0', "error_msg = ''", scoped.sql];
+  const params: SqlParam[] = [...scoped.params];
   if (poolKey === 'gemini') {
     where.push("(LOWER(model) LIKE '%gemini%' OR LOWER(model) LIKE '%neon%' OR LOWER(model) LIKE '%hydrogen%' OR LOWER(model) LIKE '%carbon%' OR LOWER(model) LIKE '%orchestrator%')");
   } else if (poolKey === 'claude') {
@@ -80,34 +106,32 @@ function queryPoolWindowUsage(
   return {
     requests: Number(row?.requests || 0),
     tokens: Number(row?.tokens || 0),
-    costUsd: Number(row?.costUsd || 0)
+    costUsd: Number(row?.costUsd || 0),
+    switchedInWindow: scoped.switchedInWindow
   };
 }
 
 function queryAccountCycleStats(
   ctx: TelemetryRuntimeContext,
   accountEmail = '',
-  startMs = 0
+  startMs = 0,
+  endMs = Date.now(),
+  timeline: readonly AccountTimelineEntry[] = []
 ): AccountCycleStats {
   const store = ctx.ensureOpen();
   if (!store) return { requests: 0, tokens: 0, costUsd: 0, successRate: 100, cacheHitPercent: null };
-  const where = ['ts_ms >= ?'];
-  const params: SqlParam[] = [startMs];
-  if (accountEmail) {
-    where.push("(account_email = ? OR account_email = '')");
-    params.push(accountEmail);
-  }
+  const scoped = buildIntervalAccountClause(timeline, accountEmail, startMs, endMs);
   const row = store.prepare(`
     SELECT
       COUNT(*) AS requests,
       SUM(CASE WHEN error_msg = '' THEN 1 ELSE 0 END) AS okCount,
-      COALESCE(SUM(input_tokens), 0) AS inTok,
-      COALESCE(SUM(cache_read_tokens), 0) AS cacheTok,
-      COALESCE(SUM(output_tokens), 0) AS outTok,
-      COALESCE(SUM(COALESCE(cost_usd, 0)), 0) AS costUsd
+      COALESCE(SUM(CASE WHEN error_msg = '' THEN input_tokens ELSE 0 END), 0) AS inTok,
+      COALESCE(SUM(CASE WHEN error_msg = '' THEN cache_read_tokens ELSE 0 END), 0) AS cacheTok,
+      COALESCE(SUM(CASE WHEN error_msg = '' THEN output_tokens ELSE 0 END), 0) AS outTok,
+      COALESCE(SUM(CASE WHEN error_msg = '' THEN COALESCE(cost_usd, 0) ELSE 0 END), 0) AS costUsd
     FROM requests
-    WHERE ${where.join(' AND ')}
-  `).get(...params);
+    WHERE is_duplicate = 0 AND ${scoped.sql}
+  `).get(...scoped.params);
   const req = Number(row?.requests || 0);
   const ok = Number(row?.okCount || 0);
   const inAll = Number(row?.inTok || 0) + Number(row?.cacheTok || 0);
@@ -121,122 +145,26 @@ function queryAccountCycleStats(
   };
 }
 
-function buildGroupsFromSamplesForAccount(
-  acctSamples: readonly LocalQuotaSample[],
-  now: number
-): { rawGroups: LiveQuotaGroupInput[]; lastAt: number } {
-  const latestByBucket = new Map<string, LocalQuotaSample>();
-  let lastAt = 0;
-  for (const s of acctSamples) {
-    const bId = s.id.includes('::') ? s.id.slice(s.id.indexOf('::') + 2) : s.id;
-    const prev = latestByBucket.get(bId);
-    if (!prev || (Number(s.lastAt) || 0) > (Number(prev.lastAt) || 0)) latestByBucket.set(bId, s);
-    if (Number(s.lastAt) > lastAt) lastAt = Number(s.lastAt);
-  }
-  const byPool = new Map<string, { displayName: string; buckets: LiveQuotaBucketInput[] }>();
-  for (const [bId, s] of latestByBucket.entries()) {
-    const pool = quotaPoolKeyOf('', bId);
-    if (!byPool.has(pool)) byPool.set(pool, { displayName: quotaGroupDisplayTitle('', pool), buckets: [] });
-    const lastCp = Array.isArray(s.checkpoints) && s.checkpoints.length ? s.checkpoints[s.checkpoints.length - 1] : null;
-    const resetMs = Number.isFinite(s.resetTimeMs) ? Number(s.resetTimeMs) : null;
-    const isExpired = resetMs != null && resetMs <= now;
-    const frac = isExpired ? 1 : (typeof lastCp?.fraction === 'number' ? lastCp.fraction : null);
-    byPool.get(pool)!.buckets.push({
-      bucketId: bId,
-      window: /weekly/i.test(bId) ? 'weekly' : '5h',
-      remainingFraction: frac,
-      resetTimeMs: isExpired ? null : resetMs
-    });
-  }
-  if (!byPool.has('claude')) {
-    byPool.set('claude', {
-      displayName: 'Claude 和 GPT 模型',
-      buckets: [
-        { bucketId: 'claude-weekly', window: 'weekly', remainingFraction: 1, resetTimeMs: null },
-        { bucketId: 'claude-5h', window: '5h', remainingFraction: 1, resetTimeMs: null }
-      ]
-    });
-  }
-  return {
-    rawGroups: ['gemini', 'claude', 'argon', 'other'].filter(k => byPool.has(k)).map(k => byPool.get(k)!),
-    lastAt
-  };
-}
-
-function extrapolateFromCheckpoints(
-  sampleEntry: LocalQuotaSample | null | undefined,
-  curFrac: number | null,
-  curTok: number,
-  curCost: number,
-  curReqs: number
-): { estCapTokens: number | null; estCapCostUsd: number | null; method: string } {
-  const rawCps = Array.isArray(sampleEntry?.checkpoints) ? sampleEntry.checkpoints : [];
-  const points = rawCps
-    .filter(cp => cp && typeof cp.fraction === 'number' && Number.isFinite(cp.observedTokens))
-    .map(cp => ({
-      fraction: cp.fraction as number,
-      tokens: Number(cp.observedTokens || 0),
-      cost: Number(cp.observedCost || 0),
-      requests: Number(cp.observedRequests || 0)
-    }));
-  if (curFrac != null && curTok > 0) {
-    const last = points[points.length - 1];
-    if (!last || curTok > last.tokens || curFrac < last.fraction) {
-      points.push({ fraction: curFrac, tokens: curTok, cost: curCost, requests: curReqs });
-    }
-  }
-  if (points.length >= 2) {
-    let segFrac = 0;
-    let segTok = 0;
-    let segCost = 0;
-    let segReqs = 0;
-    let runStart = points[0];
-    for (let i = 1; i <= points.length; i++) {
-      const runEnd = points[i - 1];
-      const next = points[i];
-      if (next && next.requests >= runEnd.requests && next.tokens >= runEnd.tokens
-        && (next.requests > runEnd.requests || next.fraction >= runEnd.fraction)) continue;
-      const dFrac = runStart.fraction - runEnd.fraction;
-      const dTok = runEnd.tokens - runStart.tokens;
-      const dCost = runEnd.cost - runStart.cost;
-      const dReqs = runEnd.requests - runStart.requests;
-      if (dFrac > 0 && dTok > 0 && dReqs > 0) {
-        segFrac += dFrac;
-        segTok += dTok;
-        segCost += Math.max(0, dCost);
-        segReqs += dReqs;
-      }
-      runStart = next;
-    }
-    if (segFrac >= 0.01 && segReqs >= 3 && segTok > 0) {
-      return {
-        estCapTokens: Math.round(segTok / segFrac),
-        estCapCostUsd: segCost > 0 ? Number((segCost / segFrac).toFixed(2)) : null,
-        method: 'incremental'
-      };
-    }
-  }
-  const usedFrac = curFrac == null ? 0 : Math.max(0, 1 - curFrac);
-  if (usedFrac >= 0.015 && curTok > 0) {
-    return {
-      estCapTokens: Math.round(curTok / usedFrac),
-      estCapCostUsd: curCost > 0 ? Number((curCost / usedFrac).toFixed(2)) : null,
-      method: 'linear'
-    };
-  }
-  return { estCapTokens: null, estCapCostUsd: null, method: 'none' };
-}
-
 export function getQuotaDashboard(
   ctx: TelemetryRuntimeContext,
   liveQuota: LiveQuotaInput | null = null
 ): Record<string, unknown> {
   const now = Date.now();
-  const { timeline, metaMap } = loadAccountDirectory(ctx.appDataDir);
+  const prevDir = loadAccountDirectory(ctx.appDataDir);
+  const prevTailEmail = prevDir.timeline[prevDir.timeline.length - 1]?.email || '';
+  const liveEmail = normalizeEmail(liveQuota?.email);
+  const switchedSinceLastCheck = Boolean(prevTailEmail && liveEmail && prevTailEmail !== liveEmail);
+
+  const activeTimeline = liveQuota?.available && liveEmail
+    ? syncAccountIdentityAndBackfill(ctx.ensureOpen(), ctx.appDataDir, liveQuota, now)
+    : prevDir.timeline;
+
+  const { timeline: dirTimeline, metaMap } = loadAccountDirectory(ctx.appDataDir);
+  const timeline = activeTimeline.length ? activeTimeline : dirTimeline;
   const samples = readLocalQuotaSamples(ctx.appDataDir);
 
   let source = 'unavailable';
-  let email = normalizeEmail(liveQuota?.email);
+  let email = liveEmail;
   let userTier: TierInput | null = liveQuota?.userTier || null;
   let rawGroups: LiveQuotaGroupInput[] = Array.isArray(liveQuota?.groups) ? liveQuota.groups : [];
   let fetchedAt = Number(liveQuota?.fetchedAt || now);
@@ -263,10 +191,11 @@ export function getQuotaDashboard(
     if (built.lastAt > 0) fetchedAt = Math.max(fetchedAt, built.lastAt);
   }
 
-  const sampleEntryByKey = new Map<string, LocalQuotaSample>();
+  const sampleById = new Map<string, LocalQuotaSample>();
   const samplesByEmail = new Map<string, LocalQuotaSample[]>();
   for (const s of samples) {
     if (!s || typeof s.id !== 'string') continue;
+    sampleById.set(s.id, s);
     const sep = s.id.indexOf('::');
     const sEmail = sep > 0 ? normalizeEmail(s.id.slice(0, sep)) : '';
     if (sEmail) {
@@ -274,9 +203,48 @@ export function getQuotaDashboard(
       if (list) list.push(s);
       else samplesByEmail.set(sEmail, [s]);
     }
-    if (Array.isArray(s.checkpoints) && s.checkpoints.length) {
-      sampleEntryByKey.set(`${s.id}::${s.resetTimeMs || 0}`, s);
+  }
+
+  // 实时同步时自动记录本周期各窗口干净采样点并持久化到 keel/quota-samples.json
+  if (source === 'live-cdp' && email && rawGroups.length > 0) {
+    const batchToRecord: Array<{
+      bucketId: string;
+      groupName: string;
+      window: 'weekly' | '5h';
+      fraction: number | null;
+      resetTimeMs: number | null;
+      observedTokens: number;
+      observedCost: number;
+      observedRequests: number;
+    }> = [];
+    for (const g of rawGroups) {
+      const buckets = Array.isArray(g?.buckets) ? g.buckets : [];
+      const firstId = buckets[0]?.bucketId || '';
+      const poolKey = quotaPoolKeyOf(g?.displayName || '', firstId);
+      for (const b of buckets) {
+        if (!b || !b.bucketId) continue;
+        const winKind: 'weekly' | '5h' = b.window === 'weekly' || /weekly/i.test(b.bucketId) ? 'weekly' : '5h';
+        const frac = typeof b.remainingFraction === 'number' && Number.isFinite(b.remainingFraction)
+          ? Math.max(0, Math.min(1, b.remainingFraction))
+          : null;
+        const resetTimeMs = Number.isFinite(b.resetTimeMs) ? Number(b.resetTimeMs) : null;
+        const prevSample = sampleById.get(`${email}::${b.bucketId}`);
+        const { effectiveStartMs } = resolveEffectiveWindowStart(winKind, resetTimeMs, prevSample, now);
+        const local = queryPoolWindowUsage(ctx, poolKey, effectiveStartMs, now, email, timeline);
+        batchToRecord.push({
+          bucketId: b.bucketId,
+          groupName: g?.displayName || quotaGroupDisplayTitle('', poolKey),
+          window: winKind,
+          fraction: frac,
+          resetTimeMs,
+          observedTokens: local.tokens,
+          observedCost: local.costUsd,
+          observedRequests: local.requests
+        });
+      }
     }
+    const updatedMap = recordQuotaSampleBatch(ctx.appDataDir, email, batchToRecord, switchedSinceLastCheck, now);
+    for (const [k, v] of updatedMap.entries()) sampleById.set(k, v);
   }
 
   const hydrateGroups = (acctEmail: string, groupsInput: readonly LiveQuotaGroupInput[]) => groupsInput.map((g, idx) => {
@@ -292,17 +260,25 @@ export function getQuotaDashboard(
         ? Math.max(0, Math.min(1, b.remainingFraction))
         : null;
       const resetTimeMs = Number.isFinite(b.resetTimeMs) ? Number(b.resetTimeMs) : null;
-      const windowMs = winKind === 'weekly' ? SEVEN_DAYS_MS : FIVE_HOURS_MS;
-      const cycleStartMs = resetTimeMs ? (resetTimeMs - windowMs) : (now - windowMs);
-      const local = queryPoolWindowUsage(ctx, poolKey, cycleStartMs, now, acctEmail);
+      const bucketKey = acctEmail && b.bucketId ? `${acctEmail}::${b.bucketId}` : '';
+      const sampleEntry = bucketKey ? sampleById.get(bucketKey) : null;
+      const { effectiveStartMs, resetDetected, reboundAtMs } = resolveEffectiveWindowStart(winKind, resetTimeMs, sampleEntry, now);
+      const local = queryPoolWindowUsage(ctx, poolKey, effectiveStartMs, now, acctEmail, timeline);
 
-      const exactSample = resetTimeMs && acctEmail ? sampleEntryByKey.get(`${acctEmail}::${b.bucketId}::${resetTimeMs}`) : null;
-      const exactCp = exactSample?.checkpoints?.[exactSample.checkpoints.length - 1] || null;
-      const observedTokens = Math.max(local.tokens, Number(exactCp?.observedTokens || 0));
-      const observedCostUsd = Math.max(local.costUsd, Number(exactCp?.observedCost || 0));
-      const observedRequests = Math.max(local.requests, Number(exactCp?.observedRequests || 0));
+      const observedTokens = local.tokens;
+      const observedCostUsd = local.costUsd;
+      const observedRequests = local.requests;
 
-      const est = extrapolateFromCheckpoints(exactSample, frac, observedTokens, observedCostUsd, observedRequests);
+      const est = estimateQuotaCapacity({
+        windowKind: winKind,
+        sampleEntry,
+        curFrac: frac,
+        curTok: observedTokens,
+        curCost: observedCostUsd,
+        curReqs: observedRequests,
+        hasMidCycleReset: resetDetected,
+        hasAccountSwitchInWindow: local.switchedInWindow
+      });
       const remainingPct = frac == null ? null : Number((frac * 100).toFixed(1));
       const state = frac == null
         ? 'unknown'
@@ -319,7 +295,12 @@ export function getQuotaDashboard(
         observedRequests,
         estCapTokens: est.estCapTokens,
         estCapCostUsd: est.estCapCostUsd,
-        estMethod: est.method,
+        estMethod: est.estMethod,
+        estStatus: est.estStatus,
+        estConfidence: est.estConfidence,
+        cleanSegments: est.cleanSegments,
+        resetDetected: est.resetDetected,
+        reboundAtMs,
         state
       };
     };
@@ -341,7 +322,7 @@ export function getQuotaDashboard(
   const groups = hydrateGroups(email, rawGroups);
   const primaryResetMs = groups.find(g => g.weekly?.resetTimeMs)?.weekly?.resetTimeMs || null;
   const primaryCycleStart = primaryResetMs ? (primaryResetMs - SEVEN_DAYS_MS) : (now - SEVEN_DAYS_MS);
-  const cycleStats = queryAccountCycleStats(ctx, email, primaryCycleStart);
+  const cycleStats = queryAccountCycleStats(ctx, email, primaryCycleStart, now, timeline);
 
   const accounts: Array<Record<string, unknown>> = [];
   if (email || groups.length > 0) {
@@ -376,7 +357,7 @@ export function getQuotaDashboard(
       isCurrent: false,
       source: 'local-cache',
       subscription: subscriptionIdentity(oTierRaw),
-      cycleStats: queryAccountCycleStats(ctx, oe, oStart),
+      cycleStats: queryAccountCycleStats(ctx, oe, oStart, now, timeline),
       groups: oGroups,
       fetchedAt: built.lastAt || fetchedAt
     });

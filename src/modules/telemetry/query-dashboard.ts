@@ -35,11 +35,11 @@ export function listAccounts(ctx: TelemetryRuntimeContext, bounds: TimeBounds | 
   const tf = typeof bounds === 'object' && bounds !== null
     ? buildTimeFilterSql(bounds)
     : { sql: 'ts_ms >= ?', params: [Number(bounds) || 0] as SqlParam[] };
-  const rows = store
+      const rows = store
     ? store.prepare(`
         SELECT COALESCE(account_email, '') AS email, COUNT(*) AS requests
         FROM requests
-        WHERE ${tf.sql}
+        WHERE is_duplicate = 0 AND ${tf.sql}
         GROUP BY COALESCE(account_email, '')
         ORDER BY requests DESC
       `).all(...tf.params)
@@ -135,18 +135,18 @@ export function getDashboard(
       MIN(ts_ms) AS minTs,
       MAX(ts_ms) AS maxTs
     FROM requests
-    WHERE ${tf.sql}${acctFilter.sql}
+    WHERE is_duplicate = 0 AND ${tf.sql}${acctFilter.sql}
   `).get(...tf.params, ...acctFilter.params) || {};
 
   const ttftCntRow = store.prepare(
-    `SELECT COUNT(*) AS n FROM requests WHERE ${tf.sql}${acctFilter.sql} AND ttft_ms IS NOT NULL`
+    `SELECT COUNT(*) AS n FROM requests WHERE is_duplicate = 0 AND ${tf.sql}${acctFilter.sql} AND ttft_ms IS NOT NULL`
   ).get(...tf.params, ...acctFilter.params);
   const ttftTotal = Number(ttftCntRow?.n || 0);
   const queryTtftAt = (p: number): number | null => {
     if (ttftTotal <= 0) return null;
     const offset = Math.min(ttftTotal - 1, Math.max(0, Math.floor(ttftTotal * p)));
     const row = store.prepare(
-      `SELECT ttft_ms FROM requests WHERE ${tf.sql}${acctFilter.sql} AND ttft_ms IS NOT NULL ORDER BY ttft_ms ASC LIMIT 1 OFFSET ?`
+      `SELECT ttft_ms FROM requests WHERE is_duplicate = 0 AND ${tf.sql}${acctFilter.sql} AND ttft_ms IS NOT NULL ORDER BY ttft_ms ASC LIMIT 1 OFFSET ?`
     ).get(...tf.params, ...acctFilter.params, offset);
     const val = Number(row?.ttft_ms);
     return Number.isFinite(val) ? val : null;
@@ -169,7 +169,7 @@ export function getDashboard(
       SUM(CASE WHEN output_tokens > 0 AND streaming_ms > 0 THEN output_tokens ELSE 0 END) AS timedOut,
       SUM(CASE WHEN output_tokens > 0 AND streaming_ms > 0 THEN streaming_ms ELSE 0 END) AS timedMs
     FROM requests
-    WHERE ${tf.sql}${acctFilter.sql}
+    WHERE is_duplicate = 0 AND ${tf.sql}${acctFilter.sql}
     GROUP BY model
     ORDER BY totalTokens DESC
     LIMIT 12
@@ -193,7 +193,7 @@ export function getDashboard(
       COALESCE(SUM(input_tokens + cache_read_tokens + output_tokens), 0) AS totalTokens,
       COALESCE(SUM(cost_usd), 0) AS costUsd
     FROM requests
-    WHERE ${tf.sql}${acctFilter.sql}
+    WHERE is_duplicate = 0 AND ${tf.sql}${acctFilter.sql}
     GROUP BY source
   `).all(...tf.params, ...acctFilter.params).map(r => ({
     source: String(r.source || ''),
@@ -208,7 +208,7 @@ export function getDashboard(
       COALESCE(SUM(input_tokens + cache_read_tokens + output_tokens), 0) AS totalTokens,
       COALESCE(SUM(cost_usd), 0) AS costUsd
     FROM requests
-    WHERE ts_ms >= ?${acctFilter.sql}
+    WHERE is_duplicate = 0 AND ts_ms >= ?${acctFilter.sql}
     GROUP BY day
     ORDER BY day ASC
   `).all(heatmapCutoff, ...acctFilter.params).map(r => ({
@@ -266,7 +266,7 @@ export function getDashboard(
   const scanStmt = store.prepare(`
     SELECT ts_ms, model, (input_tokens + cache_read_tokens + output_tokens) AS tok, cost_usd, error_msg, cache_drop
     FROM requests
-    WHERE ${tf.sql}${acctFilter.sql}
+    WHERE is_duplicate = 0 AND ${tf.sql}${acctFilter.sql}
   `);
   for (const r of scanStmt.iterate(...tf.params, ...acctFilter.params)) {
     const ts = Number(r.ts_ms) || winEnd;

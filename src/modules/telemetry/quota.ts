@@ -27,9 +27,13 @@ export interface QuotaReader {
   peek(): QuotaSnapshot | null;
 }
 
-function parseQuotaBucketsFromPowertoolsCache(appDataDir: string): QuotaBucketItem[] {
-  const samplePath = join(appDataDir, 'plugin_data', 'agy-powertools', 'quota-samples.json');
-  if (!existsSync(samplePath)) return [];
+function parseQuotaBucketsFromLocalCache(appDataDir: string): QuotaBucketItem[] {
+  const candidates = [
+    join(appDataDir, 'keel', 'quota-samples.json'),
+    join(appDataDir, 'plugin_data', 'agy-powertools', 'quota-samples.json')
+  ];
+  const samplePath = candidates.find(p => existsSync(p));
+  if (!samplePath) return [];
   try {
     const list = JSON.parse(readFileSync(samplePath, 'utf8')) as unknown;
     if (!Array.isArray(list)) return [];
@@ -106,7 +110,7 @@ export function createQuotaReader({ appDataDir = ANTIGRAVITY_DIR, ttlMs = 60_000
     }
 
     if (buckets.length === 0) {
-      buckets = parseQuotaBucketsFromPowertoolsCache(appDataDir);
+      buckets = parseQuotaBucketsFromLocalCache(appDataDir);
       if (buckets.length > 0) source = 'local_cache';
     }
 

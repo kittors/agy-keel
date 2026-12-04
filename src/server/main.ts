@@ -215,6 +215,20 @@ export async function startKeelMicrokernel({
     });
   }
 
+  let quotaSampleTimer: ReturnType<typeof setInterval> | null = null;
+  if (enableCdpLoop) {
+    const sampleQuotaOnce = async (): Promise<void> => {
+      const store = getTelemetry();
+      if (!store) return;
+      const live = await cdpHub.inspectUserQuota({ forceRefresh: false }).catch(() => null);
+      if (live?.available) store.getQuotaDashboard(live);
+    };
+    const initQuotaTimer = setTimeout(() => { void sampleQuotaOnce(); }, 18_000);
+    initQuotaTimer.unref?.();
+    quotaSampleTimer = setInterval(() => { void sampleQuotaOnce(); }, 180_000);
+    quotaSampleTimer.unref?.();
+  }
+
   return {
     port: listenPort,
     baseUrl,
@@ -223,6 +237,7 @@ export async function startKeelMicrokernel({
     cdpHub,
     configStore,
     async close() {
+      if (quotaSampleTimer) { clearInterval(quotaSampleTimer); quotaSampleTimer = null; }
       cdpHub.stopSyncLoop();
       await registry.disposeAll();
       destroyHttpAgents();

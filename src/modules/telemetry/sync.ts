@@ -10,7 +10,7 @@ import {
   estimateUsageCostUsd
 } from './decoder.ts';
 import type { SqliteDb, SqlParam } from './sqlite.ts';
-import { DatabaseSync, fileStamp, toDayKey } from './sqlite.ts';
+import { buildRequestSig, DatabaseSync, fileStamp, reconcileRequestDuplicates, toDayKey } from './sqlite.ts';
 import type { StepStatsCacheEntry } from './step-stats.ts';
 
 export type { ConversationStepStats, StepStatsCacheEntry } from './step-stats.ts';
@@ -39,6 +39,33 @@ export interface SyncAllResult {
 export interface WaitingStepInfo {
   idx: number;
   startedAtMs: number | null;
+}
+
+function readStepEdgeTimestamps(srcDb: SqliteDb): { minMs: number; maxMs: number } | null {
+  let minMs = 0;
+  let maxMs = 0;
+  const pickBest = (blob: unknown): number => {
+    const tm = decodeStepTimings(blob as Uint8Array | null);
+    if (!tm) return 0;
+    const best = tm.createdMs || tm.startedMs || tm.completedMs || tm.finishedMs || tm.viewableMs || 0;
+    return best > 1e12 ? best : 0;
+  };
+  try {
+    for (const r of srcDb.prepare('SELECT metadata FROM steps WHERE metadata IS NOT NULL ORDER BY idx ASC LIMIT 4').all()) {
+      const t = pickBest(r.metadata);
+      if (t > 0 && (!minMs || t < minMs)) minMs = t;
+    }
+    for (const r of srcDb.prepare('SELECT metadata FROM steps WHERE metadata IS NOT NULL ORDER BY idx DESC LIMIT 4').all()) {
+      const t = pickBest(r.metadata);
+      if (t > 0 && t > maxMs) maxMs = t;
+    }
+  } catch {}
+  if (minMs > 0 || maxMs > 0) {
+    const lo = minMs || maxMs;
+    const hi = maxMs >= lo ? maxMs : lo;
+    return { minMs: lo, maxMs: hi };
+  }
+  return null;
 }
 
 export function syncSingleDbFile(
@@ -131,10 +158,13 @@ export function syncSingleDbFile(
     let prevCache = Number(prevRow?.cache_read_tokens) || 0;
 
     const fStat = statSync(filePath);
-    const fileMtimeMs = fStat.mtimeMs || nowMs;
-    const fileBirthMs = (fStat.birthtimeMs && fStat.birthtimeMs > 1e12 && fStat.birthtimeMs <= fileMtimeMs)
-      ? fStat.birthtimeMs
-      : Math.max(0, fileMtimeMs - 600_000);
+    const stepEdges = readStepEdgeTimestamps(srcDb);
+    const fileMtimeMs = stepEdges ? stepEdges.maxMs : (fStat.mtimeMs || nowMs);
+    const fileBirthMs = stepEdges
+      ? stepEdges.minMs
+      : ((fStat.birthtimeMs && fStat.birthtimeMs > 1e12 && fStat.birthtimeMs <= fileMtimeMs)
+        ? fStat.birthtimeMs
+        : Math.max(0, fileMtimeMs - 600_000));
 
     const activeRates = ctx.refreshRatesIfNeeded(nowMs);
     const { timeline: acctTimeline } = ctx.refreshAccountDirIfNeeded(nowMs);
@@ -174,9 +204,35 @@ export function syncSingleDbFile(
         id, conversation_id, source, idx, ts_ms, day, model, role,
         account_email, error_msg, retries,
         input_tokens, cache_read_tokens, output_tokens, thinking_tokens,
-        ttft_ms, streaming_ms, tps, cost_usd, cache_drop
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ttft_ms, streaming_ms, tps, cost_usd, cache_drop, sig, is_duplicate
+      ) VALUES (
+        ?, ?, ?, ?, ?, ?, ?, ?,
+        COALESCE(NULLIF(?, ''), COALESCE((SELECT account_email FROM requests WHERE id = ?), '')),
+        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+      )
     `);
+
+    const existingDupSigs = new Set<string>();
+    const newSigs = [...new Set(decodedList.map(it => buildRequestSig(
+      it.g.modelName || 'Unknown',
+      it.rowIdx,
+      Math.round(it.tsMs || fileMtimeMs),
+      it.g.inputTokens,
+      it.g.cacheReadTokens,
+      it.g.outputTokens,
+      it.g.ttftMs,
+      it.g.streamingMs
+    )).filter(Boolean))];
+    for (let off = 0; off < newSigs.length; off += 120) {
+      const batch = newSigs.slice(off, off + 120);
+      const ph = batch.map(() => '?').join(',');
+      const hits = store.prepare(
+        `SELECT DISTINCT sig FROM requests WHERE sig IN (${ph}) AND conversation_id != ? AND is_duplicate = 0`
+      ).all(...batch, convId);
+      for (const h of hits) {
+        if (typeof h.sig === 'string' && h.sig) existingDupSigs.add(h.sig);
+      }
+    }
 
     const rowsToWrite: SqlParam[][] = [];
     for (const item of decodedList) {
@@ -196,16 +252,21 @@ export function syncSingleDbFile(
       }, activeRates);
 
       const accountEmail = resolveAccountAt(acctTimeline, tsMs);
+      const rowId = `${source}:${convId}:${rowIdx}`;
+      const modelName = g.modelName || 'Unknown';
+      const sig = buildRequestSig(modelName, rowIdx, tsMs, g.inputTokens, g.cacheReadTokens, g.outputTokens, g.ttftMs, g.streamingMs);
+      const isDup = sig && existingDupSigs.has(sig) ? 1 : 0;
       rowsToWrite.push([
-        `${source}:${convId}:${rowIdx}`,
+        rowId,
         convId,
         source,
         rowIdx,
         tsMs,
         toDayKey(tsMs),
-        g.modelName || 'Unknown',
+        modelName,
         g.role || '',
         accountEmail,
+        rowId,
         g.error || '',
         g.retries || 0,
         g.inputTokens,
@@ -216,7 +277,9 @@ export function syncSingleDbFile(
         g.streamingMs,
         g.tps,
         costUsd,
-        cacheDrop
+        cacheDrop,
+        sig,
+        isDup
       ]);
 
       prevTs = tsMs;
@@ -287,6 +350,7 @@ export function syncAll(
     inserted += syncSingleDbFile(ctx, c.full, c.source, nowMs);
   }
   if (inserted > 0) {
+    reconcileRequestDuplicates(store);
     try { store.exec('PRAGMA wal_checkpoint(PASSIVE);'); } catch {}
   }
   try { store.exec('PRAGMA shrink_memory;'); } catch {}

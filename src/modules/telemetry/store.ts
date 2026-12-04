@@ -120,11 +120,11 @@ export function createTelemetryStore({
   }
 
   async function start(): Promise<void> {
+    stopTimer();
     ensureOpen();
     const first = syncAll(ctx, { maxFilesPerScan: 8, offset: 0 });
     if (first.inserted > 0) writeEpoch++;
     if (first.remaining > 0) scheduleBackfill(8);
-    stopTimer();
     syncTimer = setInterval(() => {
       const res = syncAll(ctx, { maxFilesPerScan: 12, offset: 0 });
       if (res.inserted > 0) writeEpoch++;

@@ -84,7 +84,9 @@ export function openTelemetryDb(usageDbPath: string): SqliteDb | null {
       streaming_ms INTEGER,
       tps REAL,
       cost_usd REAL,
-      cache_drop INTEGER NOT NULL DEFAULT 0
+      cache_drop INTEGER NOT NULL DEFAULT 0,
+      sig TEXT NOT NULL DEFAULT '',
+      is_duplicate INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS idx_requests_ts ON requests(ts_ms DESC);
     CREATE INDEX IF NOT EXISTS idx_requests_conv ON requests(conversation_id, idx);
@@ -101,8 +103,61 @@ export function openTelemetryDb(usageDbPath: string): SqliteDb | null {
     if (!cols.has('retries')) db.exec('ALTER TABLE requests ADD COLUMN retries INTEGER NOT NULL DEFAULT 0;');
     db.exec('DELETE FROM file_cursors; DELETE FROM requests; PRAGMA user_version = 3;');
   }
-  db.exec('CREATE INDEX IF NOT EXISTS idx_requests_account_ts ON requests(account_email, ts_ms DESC);');
+  if (curVer < 5) {
+    const cols = new Set(db.prepare('PRAGMA table_info(requests)').all().map(c => String(c.name || '')));
+    if (!cols.has('sig')) db.exec("ALTER TABLE requests ADD COLUMN sig TEXT NOT NULL DEFAULT '';");
+    if (!cols.has('is_duplicate')) db.exec('ALTER TABLE requests ADD COLUMN is_duplicate INTEGER NOT NULL DEFAULT 0;');
+    db.exec(`
+      UPDATE requests
+      SET sig = CASE
+        WHEN (input_tokens + cache_read_tokens + output_tokens) > 0
+        THEN model || '|' || idx || '|' || CAST(ROUND(ts_ms / 10000.0) AS INTEGER) || '|' || input_tokens || '|' || cache_read_tokens || '|' || output_tokens || '|' || COALESCE(ttft_ms, -1) || '|' || COALESCE(streaming_ms, -1)
+        ELSE ''
+      END;
+      CREATE INDEX IF NOT EXISTS idx_requests_sig ON requests(sig);
+      CREATE INDEX IF NOT EXISTS idx_requests_dedup_ts ON requests(is_duplicate, ts_ms DESC);
+      UPDATE requests SET is_duplicate = 0;
+      UPDATE requests SET is_duplicate = 1
+      WHERE sig != '' AND rowid NOT IN (
+        SELECT MIN(rowid) FROM requests WHERE sig != '' GROUP BY sig
+      );
+      DELETE FROM file_cursors;
+      PRAGMA user_version = 5;
+    `);
+  }
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_requests_account_ts ON requests(account_email, ts_ms DESC);
+    CREATE INDEX IF NOT EXISTS idx_requests_sig ON requests(sig);
+    CREATE INDEX IF NOT EXISTS idx_requests_dedup_ts ON requests(is_duplicate, ts_ms DESC);
+  `);
   return db;
+}
+
+export function buildRequestSig(
+  model: string,
+  idx: number,
+  tsMs: number,
+  inputTokens: number,
+  cacheReadTokens: number,
+  outputTokens: number,
+  ttftMs: number | null,
+  streamingMs: number | null
+): string {
+  if ((inputTokens + cacheReadTokens + outputTokens) <= 0) return '';
+  const tsBucket = Math.round(tsMs / 10_000);
+  return `${model}|${idx}|${tsBucket}|${inputTokens}|${cacheReadTokens}|${outputTokens}|${ttftMs ?? -1}|${streamingMs ?? -1}`;
+}
+
+export function reconcileRequestDuplicates(db: SqliteDb): void {
+  try {
+    db.exec(`
+      UPDATE requests SET is_duplicate = 0 WHERE is_duplicate != 0;
+      UPDATE requests SET is_duplicate = 1
+      WHERE sig != '' AND rowid NOT IN (
+        SELECT MIN(rowid) FROM requests WHERE sig != '' GROUP BY sig
+      );
+    `);
+  } catch {}
 }
 
 export function toDayKey(ms: number): string {
