@@ -4,6 +4,7 @@ export type KeelCurrency = 'USD' | 'CNY';
 export type TokenUnit = 'compact' | 'zh';
 export type OverviewRange = '7d' | 'today' | '24h' | '30d' | 'all';
 export type IndicatorTone = 'semantic' | 'muted';
+export type TranslateMode = 'free' | 'custom_ai';
 export type BubblePreset = 'accent' | 'slate' | 'ocean' | 'sage' | 'sand' | 'custom';
 export type GoMemLimitOption = '2048MiB' | '2560MiB' | '3072MiB' | '4096MiB';
 export type GoGcOption = '35' | '50' | '75' | '100';
@@ -67,6 +68,7 @@ export interface ComposerConfig {
   contextRing: boolean;
   speedStats: boolean;
   quotaRing: boolean;
+  codexQuotaRing: boolean;
   indicatorTone: IndicatorTone;
   compactIcons: boolean;
   turnTiming: boolean;
@@ -93,6 +95,12 @@ export interface WorkspaceUxConfig {
   pasteCollapse: boolean;
   pasteCollapseThreshold: number;
   sessionFullTextSearch: boolean;
+  thinkingTranslate: boolean;
+  translateMode: TranslateMode;
+  btwSideChat: boolean;
+  aiBaseUrl: string;
+  aiModel: string;
+  aiApiKey: string;
   customFont: string;
   customFontWeight: number;
   userBubbleTint: boolean;

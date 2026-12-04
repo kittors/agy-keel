@@ -32,7 +32,9 @@ export const CLIENT_REMOTE_SLICE_PARTS: Record<string, readonly string[]> = {
   'ux-input': ['ux/input-helpers.ts'],
   'ux-folder-drop': ['ux/folder-drop.ts'],
   'ux-session-actions': ['ux/session-actions.ts'],
-  'ux-auto-approve': ['ux/auto-approve.ts']
+  'ux-auto-approve': ['ux/auto-approve.ts'],
+  'ux-translate': ['ux/thinking-translate.ts'],
+  'ux-btw': ['ux/btw-sidechat.ts']
 };
 
 export const CLIENT_SLICE_PARTS: Record<string, readonly string[]> = {
@@ -230,6 +232,8 @@ export function buildClientInjectionBundle({
     if (config?.ux?.folderDropProject !== false) activeSlices.push('ux-folder-drop');
     if (config?.ux?.responseBranch !== false || config?.ux?.messageEdit !== false) activeSlices.push('ux-session-actions');
     if (config?.ux?.autoApprovePermission) activeSlices.push('ux-auto-approve');
+    if (config?.ux?.thinkingTranslate) activeSlices.push('ux-translate');
+    if (config?.ux?.btwSideChat !== false) activeSlices.push('ux-btw');
   }
   if (config?.modules?.i18n && config?.language !== 'en-US') activeSlices.push('i18n');
 

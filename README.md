@@ -69,8 +69,11 @@ Switch between **`System Processes` | `Session Services` | `Port Services`** fro
 - **Context Window popover**: Click the context percentage ring to inspect the native 9-part context breakdown (`Messages`, `System Tools`, `Rules`, `Skills`, `Subagents`, `System Prompt`, `Plugins`, `MCP Tools`, `Free Space`) with bidirectional hover highlighting, compaction count, and single-step cache reuse split.
 - **Session Stats popover**: Click the frameless green `tok/s` readout to view turns/steps, total tokens, reference cost, average/peak/latest throughput, smooth area trend chart, and subagent rollup.
 
-### 6. Workspace Polish & Lightweight Simplified Chinese UI
-- Compact reading density, window title unread counter `(N)`, automatic long-paste attachment conversion, custom CSS (`~/.gemini/antigravity/keel/custom.css`), and an optional `< 18 KB` Simplified Chinese UI dictionary with `custom-i18n.json` hot overrides.
+### 6. Full Session Enhancements, Appearance Customization & Lightweight zh-CN UI
+- **12 native session enhancements (on-demand CDP remote slices, 0 bytes when disabled)**:
+  - **File context menu** (message links & file tree: open in VS Code / Cursor with line number, reveal in Finder, quote into composer, copy path/line), **SSH command paste extractor** (strips passwords and extracts `user@host:port`), **long-paste attachment conversion** (native `.txt` attachment up to `1 MiB`, local file reference `1~32 MiB`, configurable `1K/2K/5K/10K` threshold), **drag-and-drop folder to create & pin projects**, **streaming full-text search** across prose, code blocks, and terminal commands with turn jump highlight, **in-place message edit & regenerate**, **response branch (Fork)**, **strict-whitelist auto permission approval** (default off, blocks global/permanent and `ask_question`), and **non-invasive managed session rules** (stage progress & parallel read with `agy-fast` cooperation).
+- **High-order optional assistants**: Bilingual **thinking & step summary translation** (free lightweight or custom OpenAI-compatible AI), **`/btw` floating side-chat** without polluting the main conversation, and **local Codex 5h/weekly quota rings** in both the composer and Quota dashboard.
+- **Appearance & layout polish**: Compact layout, persistent turn outline, auto-open/narrow-pinned Overview panel, sidebar project limit, custom font/weight, user bubble tint swatches, live `~/.gemini/antigravity/keel/custom.css` editor, window unread counter `(N)`, and optional `< 18 KB` Simplified Chinese UI dictionary.
 
 ---
 
@@ -96,8 +99,8 @@ Download the latest `agy-keel-v*.tar.gz` (or `.zip`) and `SHA256SUMS.txt` from t
 sha256sum -c SHA256SUMS.txt
 
 # Extract and install into ~/.gemini/config/plugins/agy-keel
-tar -xzf agy-keel-v0.2.7.tar.gz
-cd agy-keel-v0.2.7
+tar -xzf agy-keel-v0.3.0.tar.gz
+cd agy-keel-v0.3.0
 sh ./install.sh
 ```
 

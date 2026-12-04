@@ -6,6 +6,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { CUSTOM_CSS_PATH, PASTE_ATTACHMENT_DIR } from '../core/paths.ts';
 import { readManagedRulesStatus } from '../modules/workspace/rules-manager.ts';
+import { askBtwSideChat, translateText } from '../modules/workspace/translator.ts';
 import { readJsonBody, sendJson } from './http-utils.ts';
 import type { RouteContext } from './types.ts';
 
@@ -54,6 +55,43 @@ export async function handleUxRoutes(ctx: RouteContext): Promise<boolean> {
 
   if (method === 'GET' && url.pathname === '/api/ux/rules-status') {
     sendJson(res, 200, { ok: true, rules: readManagedRulesStatus(ctx.configStore.get()) });
+    return true;
+  }
+
+  if (method === 'POST' && url.pathname === '/api/ux/translate') {
+    const body = await readJsonBody(req, 32 * 1024);
+    const ux = ctx.configStore.get().ux;
+    const out = await translateText({
+      text: String(body.text || ''),
+      targetLang: String(body.targetLang || 'zh-CN'),
+      mode: ux.translateMode,
+      aiBaseUrl: ux.aiBaseUrl,
+      aiModel: ux.aiModel,
+      aiApiKey: ux.aiApiKey
+    });
+    sendJson(res, out.ok ? 200 : 502, out);
+    return true;
+  }
+
+  if (method === 'POST' && url.pathname === '/api/ux/btw') {
+    const body = await readJsonBody(req, 64 * 1024);
+    const ux = ctx.configStore.get().ux;
+    const rawHist = Array.isArray(body.history) ? body.history : [];
+    const history = rawHist
+      .filter((h): h is { role: 'user' | 'assistant'; content: string } => Boolean(
+        h && typeof h === 'object'
+        && ((h as { role?: string }).role === 'user' || (h as { role?: string }).role === 'assistant')
+        && typeof (h as { content?: unknown }).content === 'string'
+      ));
+    const out = await askBtwSideChat({
+      question: String(body.question || ''),
+      conversationId: String(body.conversationId || ''),
+      history,
+      aiBaseUrl: ux.aiBaseUrl,
+      aiModel: ux.aiModel,
+      aiApiKey: ux.aiApiKey
+    });
+    sendJson(res, out.ok ? 200 : (out.needConfig ? 200 : 502), out);
     return true;
   }
 

@@ -9,7 +9,8 @@ import type {
   MemoryPreset,
   OverviewRange,
   SpotlightStyle,
-  TokenUnit
+  TokenUnit,
+  TranslateMode
 } from '../types/config.ts';
 
 export const CONFIG_SCHEMA_VERSION = 1;
@@ -22,6 +23,7 @@ export const CURRENCIES: readonly KeelCurrency[] = Object.freeze(['USD', 'CNY'])
 export const TOKEN_UNITS: readonly TokenUnit[] = Object.freeze(['compact', 'zh']);
 export const OVERVIEW_RANGES: readonly OverviewRange[] = Object.freeze(['7d', 'today', '24h', '30d', 'all']);
 export const INDICATOR_TONES: readonly IndicatorTone[] = Object.freeze(['semantic', 'muted']);
+export const TRANSLATE_MODES: readonly TranslateMode[] = Object.freeze(['free', 'custom_ai']);
 export const BUBBLE_PRESETS: readonly BubblePreset[] = Object.freeze(['accent', 'slate', 'ocean', 'sage', 'sand', 'custom']);
 export const GOMEMLIMIT_OPTIONS: readonly GoMemLimitOption[] = Object.freeze(['2048MiB', '2560MiB', '3072MiB', '4096MiB']);
 export const GOGC_OPTIONS: readonly GoGcOption[] = Object.freeze(['35', '50', '75', '100']);
@@ -90,6 +92,7 @@ export const DEFAULT_CONFIG: KeelConfig = Object.freeze({
     contextRing: true,
     speedStats: true,
     quotaRing: false,
+    codexQuotaRing: false,
     indicatorTone: 'semantic',
     compactIcons: false,
     turnTiming: true,
@@ -115,6 +118,12 @@ export const DEFAULT_CONFIG: KeelConfig = Object.freeze({
     pasteCollapse: false,
     pasteCollapseThreshold: 2000,
     sessionFullTextSearch: true,
+    thinkingTranslate: false,
+    translateMode: 'free',
+    btwSideChat: true,
+    aiBaseUrl: '',
+    aiModel: '',
+    aiApiKey: '',
     customFont: '',
     customFontWeight: 0,
     userBubbleTint: false,

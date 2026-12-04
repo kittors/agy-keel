@@ -87,7 +87,7 @@ if (cpRt.api) {
 
   const renderChip = (state: KeelClientState, boot: KeelClientBoot | null): void => {
     const comp = boot?.config?.composer;
-    if (!comp || (!comp.contextRing && !comp.speedStats && !comp.quotaRing)) {
+    if (!comp || (!comp.contextRing && !comp.speedStats && !comp.quotaRing && !comp.codexQuotaRing)) {
       document.getElementById(CP_CHIP_ID)?.remove();
       closePopover();
       return;
@@ -150,6 +150,11 @@ if (cpRt.api) {
     }
     if (comp.quotaRing && quota?.available) {
       parts.push(`<button type="button" class="keel-ci-btn" data-keel-trigger="stats" title="账号额度余量">${renderDualQuotaRingSvg(quota.fiveHourRemaining, quota.weeklyRemaining)}${comp.compactIcons ? '' : `<span class="keel-ci-lbl">${quota.fiveHourRemaining ?? quota.weeklyRemaining ?? '-'}%</span>`}</button>`);
+    }
+    if (comp.codexQuotaRing && quota?.codex?.available) {
+      const c5 = quota.codex.fiveHourRemaining ?? null;
+      const cw = quota.codex.weeklyRemaining ?? null;
+      parts.push(`<button type="button" class="keel-ci-btn" data-keel-trigger="stats" title="本地 Codex 额度（5h ${c5 ?? '-'}% · 周 ${cw ?? '-'}%）">${renderDualQuotaRingSvg(c5, cw)}${comp.compactIcons ? '' : `<span class="keel-ci-lbl">Codex ${c5 ?? cw ?? '-'}%</span>`}</button>`);
     }
     if (!parts.length) { chip.remove(); return; }
     const nextHtml = parts.join('');

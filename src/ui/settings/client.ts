@@ -253,7 +253,7 @@ export function renderSettingsClientScript(opts: SettingsClientOptions): string 
     '      inp.onchange = function () {',
     '        const path = inp.getAttribute("data-toggle").split(".");',
     '        const patch = path.length === 2 ? { [path[0]]: { [path[1]]: inp.checked } } : { [path[0]]: inp.checked };',
-    '        const needRe = path[0] === "modules" || path[1] === "pasteCollapse" || path[1] === "folderDropProject" || path[1] === "userBubbleTint" || path[1] === "builtinSessionRules" || path[1] === "stageProgressRule" || path[1] === "parallelReadRule";',
+    '        const needRe = path[0] === "modules" || path[1] === "pasteCollapse" || path[1] === "folderDropProject" || path[1] === "userBubbleTint" || path[1] === "builtinSessionRules" || path[1] === "stageProgressRule" || path[1] === "parallelReadRule" || path[1] === "thinkingTranslate";',
     '        patchConfig(patch, { rerender: needRe }).then(function () {',
     '          if (path[1] === "builtinSessionRules" || path[1] === "stageProgressRule" || path[1] === "parallelReadRule") {',
     '            api("/api/ux/rules-status").then(function (r) { if (r && r.rules) { rulesInfo = r.rules; render(); } });',

@@ -88,7 +88,7 @@ test('client shell stays under 25 KB, uses exactly 1 MutationObserver, and obeys
     sidecarBaseUrl: 'http://127.0.0.1:4000',
     authToken: 'test-tok'
   });
-  assert.deepEqual(fullBundle.activeSlices, ['spotlight', 'composer', 'ux', 'ux-file-menu', 'ux-input', 'ux-folder-drop', 'ux-session-actions', 'i18n']);
+  assert.deepEqual(fullBundle.activeSlices, ['spotlight', 'composer', 'ux', 'ux-file-menu', 'ux-input', 'ux-folder-drop', 'ux-session-actions', 'ux-btw', 'i18n']);
   assert.ok(fullBundle.totalBytes < 160 * 1024, `Full bundle should stay featherweight (<160KB), got ${fullBundle.totalBytes}`);
   assert.doesNotThrow(() => new Function(fullBundle.code));
 });

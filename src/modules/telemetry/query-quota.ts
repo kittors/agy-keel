@@ -10,6 +10,7 @@ import {
   subscriptionIdentity
 } from './accounts.ts';
 import { estimateQuotaCapacity } from './quota-estimator.ts';
+import { readLocalCodexQuota } from './codex-quota.ts';
 import {
   computeAccountActiveIntervals,
   recordQuotaSampleBatch,
@@ -373,6 +374,7 @@ export function getQuotaDashboard(
     cycleStats,
     groups,
     accounts,
+    codex: readLocalCodexQuota(undefined, now),
     fetchedAt
   };
 }

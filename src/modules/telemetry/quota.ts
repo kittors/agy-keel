@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import { requestLocalJson } from '../../core/http-client.ts';
 import { ANTIGRAVITY_DIR } from '../../core/paths.ts';
 import { FIVE_HOURS_MS, SEVEN_DAYS_MS } from './accounts.ts';
+import type { CodexQuotaSnapshot } from './codex-quota.ts';
+import { readLocalCodexQuota } from './codex-quota.ts';
 
 export interface QuotaBucketItem {
   id: string;
@@ -20,6 +22,7 @@ export interface QuotaSnapshot {
   weeklyRemaining: number | null;
   weeklySpanMs: number;
   buckets: QuotaBucketItem[];
+  codex?: CodexQuotaSnapshot;
 }
 
 export interface QuotaReader {
@@ -120,6 +123,7 @@ export function createQuotaReader({ appDataDir = ANTIGRAVITY_DIR, ttlMs = 60_000
       arr.length ? Math.min(...arr.map(x => x.remainingPercent)) : null
     );
 
+    const codex = readLocalCodexQuota(undefined, nowMs);
     const value: QuotaSnapshot = {
       available: buckets.length > 0,
       source,
@@ -127,7 +131,8 @@ export function createQuotaReader({ appDataDir = ANTIGRAVITY_DIR, ttlMs = 60_000
       fiveHourRemaining: minOf(fiveHour),
       weeklyRemaining: minOf(weekly),
       weeklySpanMs: SEVEN_DAYS_MS,
-      buckets
+      buckets,
+      codex
     };
     cached = { atMs: nowMs, value };
     return value;

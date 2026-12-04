@@ -199,7 +199,7 @@ export async function startKeelMicrokernel({
     reconcilePromise.finally(() => {
       cdpHub.startSyncLoop(async () => {
         const cfg = configStore.get();
-        const quotaSnap = cfg.modules.composerIndicators && cfg.composer.quotaRing
+        const quotaSnap = cfg.modules.composerIndicators && (cfg.composer.quotaRing || cfg.composer.codexQuotaRing)
           ? await quotaReader.read().catch(() => null)
           : null;
         return buildClientInjectionBundle({

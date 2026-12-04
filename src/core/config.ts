@@ -17,6 +17,7 @@ import {
   OVERVIEW_RANGES,
   SPOTLIGHT_STYLES,
   TOKEN_UNITS,
+  TRANSLATE_MODES,
   applyMemoryPreset
 } from './config-defaults.ts';
 import { CONFIG_PATH, KEEL_DATA_DIR } from './paths.ts';
@@ -138,6 +139,7 @@ export function normalizeConfig(raw: unknown = {}): KeelConfig {
       contextRing: asBool(comp.contextRing, DEFAULT_CONFIG.composer.contextRing),
       speedStats: asBool(comp.speedStats, DEFAULT_CONFIG.composer.speedStats),
       quotaRing: asBool(comp.quotaRing, DEFAULT_CONFIG.composer.quotaRing),
+      codexQuotaRing: asBool(comp.codexQuotaRing, DEFAULT_CONFIG.composer.codexQuotaRing),
       indicatorTone: asEnum(comp.indicatorTone, INDICATOR_TONES, DEFAULT_CONFIG.composer.indicatorTone),
       compactIcons: asBool(comp.compactIcons, DEFAULT_CONFIG.composer.compactIcons),
       turnTiming: asBool(comp.turnTiming, DEFAULT_CONFIG.composer.turnTiming),
@@ -163,6 +165,12 @@ export function normalizeConfig(raw: unknown = {}): KeelConfig {
       pasteCollapse: asBool(ux.pasteCollapse, DEFAULT_CONFIG.ux.pasteCollapse),
       pasteCollapseThreshold: clampInt(ux.pasteCollapseThreshold, 500, 32000, DEFAULT_CONFIG.ux.pasteCollapseThreshold),
       sessionFullTextSearch: asBool(ux.sessionFullTextSearch, DEFAULT_CONFIG.ux.sessionFullTextSearch),
+      thinkingTranslate: asBool(ux.thinkingTranslate, DEFAULT_CONFIG.ux.thinkingTranslate),
+      translateMode: asEnum(ux.translateMode, TRANSLATE_MODES, DEFAULT_CONFIG.ux.translateMode),
+      btwSideChat: asBool(ux.btwSideChat, DEFAULT_CONFIG.ux.btwSideChat),
+      aiBaseUrl: typeof ux.aiBaseUrl === 'string' && ux.aiBaseUrl.length <= 256 ? ux.aiBaseUrl.trim() : '',
+      aiModel: typeof ux.aiModel === 'string' && ux.aiModel.length <= 128 ? ux.aiModel.trim() : '',
+      aiApiKey: typeof ux.aiApiKey === 'string' && ux.aiApiKey.length <= 256 ? ux.aiApiKey.trim() : '',
       customFont,
       customFontWeight: asEnum(Number(ux.customFontWeight ?? 0), [0, 300, 400, 500, 600, 700], 0),
       userBubbleTint: asBool(ux.userBubbleTint, DEFAULT_CONFIG.ux.userBubbleTint),
@@ -201,12 +209,15 @@ export function atomicWriteJson(filePath: string, data: unknown): void {
 }
 
 export function exportConfigBundle(config: unknown, pluginVersion = '0.1.0'): ConfigExportBundle {
+  const safe = normalizeConfig(config);
+  // 导出配置时自动脱敏 API 密钥，防止意外泄漏
+  safe.ux.aiApiKey = '';
   return {
     format: CONFIG_EXPORT_FORMAT,
     schemaVersion: CONFIG_SCHEMA_VERSION,
     pluginVersion,
     exportedAt: new Date().toISOString(),
-    config: normalizeConfig(config)
+    config: safe
   };
 }
 

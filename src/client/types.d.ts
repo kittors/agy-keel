@@ -47,6 +47,11 @@ export interface KeelClientState {
     available?: boolean;
     fiveHourRemaining?: number | null;
     weeklyRemaining?: number | null;
+    codex?: {
+      available?: boolean;
+      fiveHourRemaining?: number | null;
+      weeklyRemaining?: number | null;
+    } | null;
   } | null;
   memory?: {
     status?: string;
