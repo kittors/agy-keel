@@ -51,6 +51,12 @@ test('parseDarwinHostProcessLine and parseLinuxHostProcessLine match only main d
   );
   assert.equal(helperMac, null);
 
+  // 回归：Antigravity 2.0 sidecar 宿主进程是无 --type= 的 Antigravity Helper，绝不可误匹配为桌面主进程
+  const sidecarHelperMac = parseDarwinHostProcessLine(
+    '68897 54876 00:10 /Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper.app/Contents/MacOS/Antigravity Helper --import=file:///Users/demo/.gemini/antigravity/lib/node_modules/sidecar_sdk/register_loader.js --max-old-space-size=48 main.ts'
+  );
+  assert.equal(sidecarHelperMac, null);
+
   const mainLinux = parseLinuxHostProcessLine('3100 1 00:05 /opt/Antigravity/antigravity');
   assert.equal(mainLinux?.pid, 3100);
   assert.equal(mainLinux?.hasRemoteDebugArg, false);

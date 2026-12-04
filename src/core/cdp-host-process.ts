@@ -34,11 +34,19 @@ export function parseDarwinHostProcessLine(line: string): HostProcessInfo | null
   const m = /^\s*(\d+)\s+(\d+)\s+([0-9:-]+)\s+(.+)$/.exec(String(line || ''));
   if (!m) return null;
   const pid = Number.parseInt(m[1], 10);
+  if (pid === process.pid) return null;
   const uptimeSec = parsePsElapsedSec(m[3]);
   const cmd = m[4].trim();
-  const appMatch = /^(.*?\/Antigravity[^/]*\.app)\/Contents\/MacOS\/Antigravity(?:\s|$)/.exec(cmd);
-  if (!appMatch || cmd.includes('--type=')) return null;
+  if (
+    cmd.includes('/Contents/Frameworks/')
+    || cmd.includes('Helper.app')
+    || cmd.includes('sidecar_sdk')
+    || cmd.includes('--type=')
+  ) return null;
+  const appMatch = /^(.*?\/[^/]*Antigravity[^/]*\.app)\/Contents\/MacOS\/Antigravity(?:\s+-|$)/.exec(cmd);
+  if (!appMatch) return null;
   const appPath = appMatch[1];
+  if (appPath.includes('Helper')) return null;
   return {
     pid,
     uptimeSec,
@@ -52,10 +60,11 @@ export function parseLinuxHostProcessLine(line: string): HostProcessInfo | null 
   const m = /^\s*(\d+)\s+(\d+)\s+([0-9:-]+)\s+(.+)$/.exec(String(line || ''));
   if (!m) return null;
   const pid = Number.parseInt(m[1], 10);
+  if (pid === process.pid) return null;
   const uptimeSec = parsePsElapsedSec(m[3]);
   const cmd = m[4].trim();
-  if (cmd.includes('--type=') || cmd.includes('language_server')) return null;
-  const exeMatch = /^(\S*\/antigravity)(?:\s|$)/i.exec(cmd);
+  if (cmd.includes('--type=') || cmd.includes('language_server') || cmd.includes('sidecar_sdk')) return null;
+  const exeMatch = /^(\S*\/antigravity)(?:\s+-|$)/i.exec(cmd);
   if (!exeMatch) return null;
   return {
     pid,
@@ -88,7 +97,7 @@ export async function detectHostProcess(platform = process.platform): Promise<Ho
   }
   if (platform === 'win32') {
     try {
-      const psScript = 'Get-CimInstance Win32_Process -Filter "Name=\'Antigravity.exe\'" | Where-Object { $_.CommandLine -notmatch "--type=" } | Select-Object ProcessId,ExecutablePath,CommandLine,CreationDate | ConvertTo-Json -Compress';
+      const psScript = 'Get-CimInstance Win32_Process -Filter "Name=\'Antigravity.exe\'" | Where-Object { $_.CommandLine -notmatch "--type=|sidecar_sdk" } | Select-Object ProcessId,ExecutablePath,CommandLine,CreationDate | ConvertTo-Json -Compress';
       const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-Command', psScript], { timeout: 5000 });
       const raw = JSON.parse(String(stdout || 'null')) as Record<string, unknown> | Array<Record<string, unknown>> | null;
       const item = Array.isArray(raw) ? raw[0] : raw;
