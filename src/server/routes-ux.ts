@@ -5,6 +5,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { CUSTOM_CSS_PATH, PASTE_ATTACHMENT_DIR } from '../core/paths.ts';
+import { readManagedRulesStatus } from '../modules/workspace/rules-manager.ts';
 import { readJsonBody, sendJson } from './http-utils.ts';
 import type { RouteContext } from './types.ts';
 
@@ -50,6 +51,11 @@ export function inspectLocalDirectory(rawPath: string): { ok: true; path: string
 export async function handleUxRoutes(ctx: RouteContext): Promise<boolean> {
   const { req, res, url, cdpHub } = ctx;
   const method = req.method || 'GET';
+
+  if (method === 'GET' && url.pathname === '/api/ux/rules-status') {
+    sendJson(res, 200, { ok: true, rules: readManagedRulesStatus(ctx.configStore.get()) });
+    return true;
+  }
 
   if (method === 'GET' && url.pathname === '/api/ux/custom-css') {
     let css = '';

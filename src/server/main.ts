@@ -16,6 +16,7 @@ import type { SpotlightModule } from '../modules/spotlight/service.ts';
 import { createQuotaReader } from '../modules/telemetry/quota.ts';
 import type { TelemetryStore } from '../modules/telemetry/store.ts';
 import { buildClientInjectionBundle } from '../modules/workspace/enhancer-manifest.ts';
+import { syncManagedSessionRules } from '../modules/workspace/rules-manager.ts';
 import type { ConfigStore } from '../types/config.ts';
 import { findSidecarPreloadJs, safeTokenEquals, sendJson, watchParentExit } from './http-utils.ts';
 import { handleConfigAndSystemRoutes } from './routes-config.ts';
@@ -194,6 +195,7 @@ export async function startKeelMicrokernel({
   if (!enableCdpLoop) {
     await reconcilePromise;
   } else {
+    syncManagedSessionRules(configStore.get());
     reconcilePromise.finally(() => {
       cdpHub.startSyncLoop(async () => {
         const cfg = configStore.get();

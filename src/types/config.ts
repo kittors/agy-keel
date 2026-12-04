@@ -83,6 +83,9 @@ export interface WorkspaceUxConfig {
   responseBranch: boolean;
   messageEdit: boolean;
   autoApprovePermission: boolean;
+  builtinSessionRules: boolean;
+  stageProgressRule: boolean;
+  parallelReadRule: boolean;
   fileContextMenu: boolean;
   folderDropProject: boolean;
   folderDropPinTop: boolean;

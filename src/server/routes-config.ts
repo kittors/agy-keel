@@ -5,7 +5,9 @@ import {
   inspectDirectCdpLauncher,
   removeDirectCdpLauncher
 } from '../core/launcher.ts';
+import { CONFIG_PATH } from '../core/paths.ts';
 import { buildRemoteClientSlice } from '../modules/workspace/enhancer-manifest.ts';
+import { syncManagedSessionRules } from '../modules/workspace/rules-manager.ts';
 import { readJsonBody, readRawBody, sendHtml, sendJson } from './http-utils.ts';
 import type { RouteContext } from './types.ts';
 
@@ -66,6 +68,7 @@ export async function handleConfigAndSystemRoutes(ctx: RouteContext): Promise<bo
     const patch = await readJsonBody(req);
     const config = configStore.update(patch);
     await registry.reconcile(config);
+    if (configStore.configPath === CONFIG_PATH) syncManagedSessionRules(config);
     cdpHub.syncClientBundle(false).catch(() => {});
     sendJson(res, 200, { ok: true, config, modules: registry.stats() });
     return true;
@@ -81,6 +84,7 @@ export async function handleConfigAndSystemRoutes(ctx: RouteContext): Promise<bo
     const imported = parseImportedConfigBundle(raw);
     const config = configStore.save(imported);
     await registry.reconcile(config);
+    if (configStore.configPath === CONFIG_PATH) syncManagedSessionRules(config);
     cdpHub.syncClientBundle(false).catch(() => {});
     sendJson(res, 200, { ok: true, config, modules: registry.stats() });
     return true;
@@ -89,6 +93,7 @@ export async function handleConfigAndSystemRoutes(ctx: RouteContext): Promise<bo
   if (method === 'POST' && url.pathname === '/api/config/reset') {
     const config = configStore.reset();
     await registry.reconcile(config);
+    if (configStore.configPath === CONFIG_PATH) syncManagedSessionRules(config);
     cdpHub.syncClientBundle(false).catch(() => {});
     sendJson(res, 200, { ok: true, config, modules: registry.stats() });
     return true;
