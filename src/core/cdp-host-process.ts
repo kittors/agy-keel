@@ -1,8 +1,44 @@
 import { execFile, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { KEEL_DATA_DIR } from './paths.ts';
 
 const execFileAsync = promisify(execFile);
+
+const POLLUTING_EXACT_ENV_KEYS = new Set([
+  'ELECTRON_RUN_AS_NODE',
+  'ELECTRON_NO_ATTACH_CONSOLE',
+  'ELECTRON_ENABLE_LOGGING',
+  'NODE_OPTIONS',
+  'NODE_PATH',
+  'NODE_USE_ENV_PROXY',
+  'PORT'
+]);
+
+const POLLUTING_ENV_PREFIXES = ['ANTIGRAVITY_', 'AGY_', 'ELECTRON_'];
+
+export function buildCleanHostEnv(
+  baseEnv: NodeJS.ProcessEnv = process.env,
+  { gomemlimit, gogc, platform = process.platform }: { gomemlimit: string; gogc: string; platform?: NodeJS.Platform }
+): NodeJS.ProcessEnv {
+  const clean: NodeJS.ProcessEnv = {};
+  for (const [key, val] of Object.entries(baseEnv)) {
+    if (val === undefined) continue;
+    const upper = key.toUpperCase();
+    if (POLLUTING_EXACT_ENV_KEYS.has(upper)) continue;
+    if (POLLUTING_ENV_PREFIXES.some(prefix => upper.startsWith(prefix))) continue;
+    clean[key] = val;
+  }
+  clean.GOMEMLIMIT = gomemlimit;
+  clean.GOGC = gogc;
+  if (platform !== 'win32') {
+    const curPath = String(clean.PATH || '');
+    const sysFallback = '/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin';
+    clean.PATH = curPath ? `${curPath}:${sysFallback}` : sysFallback;
+  }
+  return clean;
+}
 
 export interface HostProcessInfo {
   pid: number;
@@ -130,39 +166,48 @@ export function spawnDetachedHostRelaunch(opts: {
   if (!Number.isInteger(hostProc.pid) || hostProc.pid <= 1) {
     return { ok: false, error: '无效的宿主进程 PID' };
   }
+  const cleanEnv = buildCleanHostEnv(process.env, { gomemlimit, gogc, platform });
+  const logFile = join(KEEL_DATA_DIR, 'relaunch.log');
   if (platform === 'darwin') {
     const appPath = hostProc.appPath && hostProc.appPath.endsWith('.app') && existsSync(hostProc.appPath)
       ? hostProc.appPath
       : '/Applications/Antigravity.app';
     if (!existsSync(appPath)) return { ok: false, error: `未找到应用：${appPath}` };
     const script = [
-      'pid="$1"; app="$2"; mem="$3"; gc="$4"',
-      'sleep 0.35',
-      'kill -TERM "$pid" 2>/dev/null || true',
+      'pid="$1"; app="$2"; mem="$3"; gc="$4"; log="$5"',
+      'unset ELECTRON_RUN_AS_NODE NODE_OPTIONS NODE_PATH NODE_USE_ENV_PROXY',
+      'exec > "$log" 2>&1',
+      'echo "[relaunch] start pid=$pid app=$app"',
+      '/bin/sleep 0.35',
+      '/bin/kill -TERM "$pid" 2>/dev/null || true',
       'i=0',
-      'while [ "$i" -lt 30 ]; do',
-      '  kill -0 "$pid" 2>/dev/null || break',
-      '  sleep 0.2',
+      'while [ "$i" -lt 40 ]; do',
+      '  /bin/kill -0 "$pid" 2>/dev/null || break',
+      '  /bin/sleep 0.2',
       '  i=$((i + 1))',
       'done',
-      'if kill -0 "$pid" 2>/dev/null; then',
-      '  osascript -e \'tell application "Antigravity" to quit\' 2>/dev/null || true',
+      'if /bin/kill -0 "$pid" 2>/dev/null; then',
+      '  echo "[relaunch] fallback osascript quit"',
+      '  /usr/bin/osascript -e \'tell application "Antigravity" to quit\' 2>/dev/null || true',
       '  j=0',
-      '  while [ "$j" -lt 20 ]; do',
-      '    kill -0 "$pid" 2>/dev/null || break',
-      '    sleep 0.2',
+      '  while [ "$j" -lt 25 ]; do',
+      '    /bin/kill -0 "$pid" 2>/dev/null || break',
+      '    /bin/sleep 0.2',
       '    j=$((j + 1))',
       '  done',
       'fi',
-      'kill -0 "$pid" 2>/dev/null && exit 1',
-      'sleep 0.6',
-      'export GOMEMLIMIT="$mem"',
-      'export GOGC="$gc"',
-      'exec open -a "$app" --args --remote-debugging-port=0'
+      'if /bin/kill -0 "$pid" 2>/dev/null; then echo "[relaunch] old pid still alive, abort"; exit 1; fi',
+      '/bin/sleep 0.6',
+      'echo "[relaunch] launching with --remote-debugging-port=0"',
+      '/usr/bin/open -n -a "$app" --env "GOMEMLIMIT=$mem" --env "GOGC=$gc" --args --remote-debugging-port=0',
+      'rc=$?',
+      'echo "[relaunch] open exited rc=$rc"',
+      'exit $rc'
     ].join('\n');
-    const child = spawn('/bin/sh', ['-c', script, 'keel-relaunch', String(hostProc.pid), appPath, gomemlimit, gogc], {
+    const child = spawn('/bin/sh', ['-c', script, 'keel-relaunch', String(hostProc.pid), appPath, gomemlimit, gogc, logFile], {
       detached: true,
-      stdio: 'ignore'
+      stdio: 'ignore',
+      env: cleanEnv
     });
     child.unref();
     return { ok: true };
@@ -171,10 +216,11 @@ export function spawnDetachedHostRelaunch(opts: {
     if (!hostProc.execPath || !existsSync(hostProc.execPath)) return { ok: false, error: '未找到 Antigravity 可执行文件' };
     const script = [
       'pid="$1"; exe="$2"; mem="$3"; gc="$4"',
+      'unset ELECTRON_RUN_AS_NODE NODE_OPTIONS NODE_PATH NODE_USE_ENV_PROXY',
       'sleep 0.35',
       'kill -TERM "$pid" 2>/dev/null || true',
       'i=0',
-      'while [ "$i" -lt 30 ]; do',
+      'while [ "$i" -lt 40 ]; do',
       '  kill -0 "$pid" 2>/dev/null || break',
       '  sleep 0.2',
       '  i=$((i + 1))',
@@ -187,7 +233,8 @@ export function spawnDetachedHostRelaunch(opts: {
     ].join('\n');
     const child = spawn('/bin/sh', ['-c', script, 'keel-relaunch', String(hostProc.pid), hostProc.execPath, gomemlimit, gogc], {
       detached: true,
-      stdio: 'ignore'
+      stdio: 'ignore',
+      env: cleanEnv
     });
     child.unref();
     return { ok: true };
@@ -196,6 +243,7 @@ export function spawnDetachedHostRelaunch(opts: {
     if (!hostProc.execPath || !existsSync(hostProc.execPath)) return { ok: false, error: '未找到 Antigravity.exe' };
     const ps = [
       'param([int]$TargetPid, [string]$Exe, [string]$Mem, [string]$Gc)',
+      'Remove-Item Env:ELECTRON_RUN_AS_NODE,Env:NODE_OPTIONS,Env:NODE_PATH -ErrorAction SilentlyContinue',
       'Start-Sleep -Milliseconds 350',
       '$p = Get-Process -Id $TargetPid -ErrorAction SilentlyContinue',
       'if ($p) { $null = $p.CloseMainWindow(); $p.WaitForExit(12000) | Out-Null }',
@@ -207,7 +255,7 @@ export function spawnDetachedHostRelaunch(opts: {
     const child = spawn('powershell.exe', [
       '-NoProfile', '-WindowStyle', 'Hidden', '-Command',
       `& { ${ps} } -TargetPid ${hostProc.pid} -Exe '${hostProc.execPath.replace(/'/g, "''")}' -Mem '${gomemlimit.replace(/'/g, "''")}' -Gc '${gogc.replace(/'/g, "''")}'`
-    ], { detached: true, stdio: 'ignore' });
+    ], { detached: true, stdio: 'ignore', env: cleanEnv });
     child.unref();
     return { ok: true };
   }

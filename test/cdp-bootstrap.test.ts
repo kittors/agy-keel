@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import {
+  buildCleanHostEnv,
   createCdpBootstrap,
   evaluateAutoRelaunch,
   parseDarwinHostProcessLine,
@@ -216,6 +217,40 @@ test('stale DevToolsActivePort file reports available=false instead of false pos
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('buildCleanHostEnv strips ELECTRON_RUN_AS_NODE and sidecar env while setting memory guards', () => {
+  const dirty: NodeJS.ProcessEnv = {
+    HOME: '/Users/demo',
+    USER: 'demo',
+    PATH: '/Users/demo/.gemini/antigravity/bin',
+    ELECTRON_RUN_AS_NODE: '1',
+    ELECTRON_NO_ATTACH_CONSOLE: '1',
+    NODE_OPTIONS: '--max-old-space-size=48',
+    NODE_PATH: '/tmp/sidecar_sdk',
+    NODE_USE_ENV_PROXY: '0',
+    ANTIGRAVITY_LS_ADDRESS: 'localhost:57277',
+    ANTIGRAVITY_CSRF_TOKEN: 'secret-csrf',
+    ANTIGRAVITY_SIDECAR_UI_TOKEN: 'secret-ui',
+    AGY_KEEL_VERSION: '0.3.3',
+    PORT: '57635'
+  };
+  const clean = buildCleanHostEnv(dirty, { gomemlimit: '3072MiB', gogc: '50', platform: 'darwin' });
+  assert.equal(clean.ELECTRON_RUN_AS_NODE, undefined);
+  assert.equal(clean.ELECTRON_NO_ATTACH_CONSOLE, undefined);
+  assert.equal(clean.NODE_OPTIONS, undefined);
+  assert.equal(clean.NODE_PATH, undefined);
+  assert.equal(clean.NODE_USE_ENV_PROXY, undefined);
+  assert.equal(clean.ANTIGRAVITY_LS_ADDRESS, undefined);
+  assert.equal(clean.ANTIGRAVITY_CSRF_TOKEN, undefined);
+  assert.equal(clean.ANTIGRAVITY_SIDECAR_UI_TOKEN, undefined);
+  assert.equal(clean.AGY_KEEL_VERSION, undefined);
+  assert.equal(clean.PORT, undefined);
+  assert.equal(clean.HOME, '/Users/demo');
+  assert.equal(clean.USER, 'demo');
+  assert.equal(clean.GOMEMLIMIT, '3072MiB');
+  assert.equal(clean.GOGC, '50');
+  assert.ok(String(clean.PATH || '').includes('/usr/bin:/bin'));
 });
 
 test('server exposes cdp.bootstrap state, config defaults, and valid UI scripts', async () => {

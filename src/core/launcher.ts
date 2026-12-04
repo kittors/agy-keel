@@ -55,9 +55,10 @@ ${iconEntry}  <key>CFBundleIdentifier</key>
 `;
 
   const script = `#!/bin/sh
+unset ELECTRON_RUN_AS_NODE NODE_OPTIONS NODE_PATH NODE_USE_ENV_PROXY
 export GOMEMLIMIT="${gomemlimit}"
 export GOGC="${gogc}"
-exec open -a "/Applications/Antigravity.app" --args --remote-debugging-port=0 "$@"
+exec /usr/bin/open -a "/Applications/Antigravity.app" --env "GOMEMLIMIT=${gomemlimit}" --env "GOGC=${gogc}" --args --remote-debugging-port=0 "$@"
 `;
 
   writeFileSync(join(contentsDir, 'Info.plist'), infoPlist, { mode: 0o644 });

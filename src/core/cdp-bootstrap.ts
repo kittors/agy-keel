@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { ConfigStore } from '../types/config.ts';
 import {
+  buildCleanHostEnv,
   detectHostProcess,
   parseDarwinHostProcessLine,
   parseLinuxHostProcessLine,
@@ -14,6 +15,7 @@ import { atomicWriteJson } from './config.ts';
 import { CDP_BOOTSTRAP_STATE_PATH } from './paths.ts';
 
 export {
+  buildCleanHostEnv,
   detectHostProcess,
   parseDarwinHostProcessLine,
   parseLinuxHostProcessLine,
