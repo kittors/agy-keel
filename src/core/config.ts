@@ -152,6 +152,7 @@ export function normalizeConfig(raw: unknown = {}): KeelConfig {
       sidebarProjectLimit: asEnum(Number(ux.sidebarProjectLimit ?? 0), [0, 1, 2, 3, 4, 5, 10, -1], 0),
       responseBranch: asBool(ux.responseBranch, DEFAULT_CONFIG.ux.responseBranch),
       messageEdit: asBool(ux.messageEdit, DEFAULT_CONFIG.ux.messageEdit),
+      autoApprovePermission: asBool(ux.autoApprovePermission, DEFAULT_CONFIG.ux.autoApprovePermission),
       fileContextMenu: asBool(ux.fileContextMenu, DEFAULT_CONFIG.ux.fileContextMenu),
       folderDropProject: asBool(ux.folderDropProject, DEFAULT_CONFIG.ux.folderDropProject),
       folderDropPinTop: asBool(ux.folderDropPinTop, DEFAULT_CONFIG.ux.folderDropPinTop),

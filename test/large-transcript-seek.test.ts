@@ -10,8 +10,10 @@ import { buildClientInjectionBundle, buildRemoteClientSlice } from '../src/modul
 
 test('large transcript (>384 KB) with >512 KB active turn locates true turn start and count without 64h drift', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'keel-large-seek-'));
+  const prevLs = process.env.ANTIGRAVITY_LS_ADDRESS;
+  delete process.env.ANTIGRAVITY_LS_ADDRESS;
   try {
-    const cid = '9a340769-ae18-42f4-b34b-5b8206b8ca84';
+    const cid = '11111111-2222-4333-8444-555555555555';
     const logDir = join(dir, 'brain', cid, '.system_generated', 'logs');
     mkdirSync(logDir, { recursive: true });
     const logPath = join(logDir, 'transcript.jsonl');
@@ -122,6 +124,7 @@ test('large transcript (>384 KB) with >512 KB active turn locates true turn star
     assert.ok(Math.abs((sess.lastTurnStartedAtMs || 0) - recentTurnMs) < 1000);
     assert.ok((sess.elapsedSec || 0) >= 715 && (sess.elapsedSec || 0) <= 725, `Expected ~720s (12m), got ${sess.elapsedSec}s`);
   } finally {
+    if (prevLs !== undefined) process.env.ANTIGRAVITY_LS_ADDRESS = prevLs;
     rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -132,9 +135,9 @@ test('client bundle splits remote slices cleanly and unregisters cleanly when di
     language: 'zh-CN'
   });
   const fullBundle = buildClientInjectionBundle({ config: fullCfg, sidecarBaseUrl: 'http://127.0.0.1:4000', authToken: 'tok' });
-  assert.deepEqual(fullBundle.activeSlices, ['spotlight', 'composer', 'ux', 'ux-file-menu', 'ux-input', 'ux-folder-drop', 'i18n']);
+  assert.deepEqual(fullBundle.activeSlices, ['spotlight', 'composer', 'ux', 'ux-file-menu', 'ux-input', 'ux-folder-drop', 'ux-session-actions', 'i18n']);
   assert.deepEqual(fullBundle.inlineSlices, ['spotlight', 'composer', 'i18n']);
-  assert.deepEqual(fullBundle.remoteSlices.map(s => s.name), ['ux', 'ux-file-menu', 'ux-input', 'ux-folder-drop']);
+  assert.deepEqual(fullBundle.remoteSlices.map(s => s.name), ['ux', 'ux-file-menu', 'ux-input', 'ux-folder-drop', 'ux-session-actions']);
   assert.ok(fullBundle.totalBytes < 158 * 1024, `Inline bundle should drop below 158 KB, got ${fullBundle.totalBytes}`);
 
   const uxSlice = buildRemoteClientSlice('ux');

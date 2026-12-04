@@ -22,6 +22,8 @@ if (api) {
   let lastSearchInput: HTMLInputElement | null = null;
   let projectsExpanded = false;
   let lastOverviewConvPath = '';
+  let pendingJump: { convId: string; turnNumber: number; stepIndex: number | null; query: string; tries: number } | null = null;
+  let jumpTimer: ReturnType<typeof setTimeout> | null = null;
 
   const resolveBubbleHex = (ux: Partial<KeelConfig['ux']>): string => {
     const preset = (ux.userBubblePreset || 'accent') as BubblePreset;
@@ -57,6 +59,8 @@ if (api) {
       #${SEARCH_BOX_ID} .keel-sr-head { font-size:11px; font-weight:600; color:var(--muted-foreground,#64748b); padding:2px 8px 6px; }
       #${SEARCH_BOX_ID} .keel-sr-row { padding:6px 8px; border-radius:7px; cursor:pointer; font-size:12px; }
       #${SEARCH_BOX_ID} .keel-sr-row:hover { background:var(--secondary,rgba(128,128,128,.1)); }
+      #${SEARCH_BOX_ID} .keel-sr-tag { display:inline-block; padding:1px 5px; margin-left:6px; border-radius:4px; font-size:10px; background:var(--secondary,rgba(128,128,128,.14)); color:var(--muted-foreground,#64748b); }
+      .keel-jump-flash { border-radius:10px; box-shadow:0 0 0 2px var(--primary,#2563eb), 0 0 18px color-mix(in srgb,var(--primary,#2563eb) 28%,transparent) !important; transition:box-shadow 400ms ease-out; }
       #${PROJ_MORE_ID} { width:calc(100% - 16px); margin:4px 8px; padding:5px 8px; border:0; border-radius:7px; background:transparent; color:var(--muted-foreground,#64748b); font-size:12px; cursor:pointer; text-align:left; }
       #${PROJ_MORE_ID}:hover { background:var(--secondary,rgba(128,128,128,.1)); color:var(--foreground,#0f172a); }
       .keel-msg-act { opacity:0; margin-left:8px; border:0; background:transparent; color:var(--muted-foreground,#64748b); font-size:11px; cursor:pointer; transition:opacity 120ms ease-out; }
@@ -133,6 +137,57 @@ if (api) {
     btn.textContent = projectsExpanded ? '收起多余项目' : `展开其余 ${hiddenCount} 个项目`;
   };
 
+  const readStepIndexFromEl = (el: Element): number | null => {
+    const fk = Object.keys(el).find(k => k.startsWith('__reactFiber$'));
+    if (!fk) return null;
+    let n: Record<string, unknown> | null = (el as unknown as Record<string, Record<string, unknown>>)[fk] || null;
+    for (let i = 0; n && i < 12; i++) {
+      const p = n.memoizedProps as Record<string, unknown> | undefined;
+      if (p && typeof p.userStepIndex === 'number') return p.userStepIndex;
+      n = (n.return as Record<string, unknown> | null) || null;
+    }
+    return null;
+  };
+
+  const tryScrollToPendingTurn = (): void => {
+    if (!pendingJump) return;
+    if (!location.pathname.includes(pendingJump.convId)) {
+      if (pendingJump.tries++ < 14) jumpTimer = setTimeout(tryScrollToPendingTurn, 220);
+      else pendingJump = null;
+      return;
+    }
+    const steps = [...document.querySelectorAll<HTMLElement>('[data-testid="user-input-step"]')];
+    if (!steps.length && pendingJump.tries++ < 14) {
+      jumpTimer = setTimeout(tryScrollToPendingTurn, 220);
+      return;
+    }
+    let target: HTMLElement | null = null;
+    if (pendingJump.stepIndex !== null) {
+      for (const s of steps) {
+        const idx = readStepIndexFromEl(s);
+        if (idx !== null && idx <= pendingJump.stepIndex) target = s;
+      }
+    }
+    if (!target && pendingJump.turnNumber > 0 && pendingJump.turnNumber <= steps.length) {
+      target = steps[pendingJump.turnNumber - 1];
+    }
+    if (!target && pendingJump.query) {
+      const lq = pendingJump.query.toLowerCase();
+      target = [...document.querySelectorAll<HTMLElement>('main article, [data-testid="user-input-step"], main pre')]
+        .find(el => (el.textContent || '').toLowerCase().includes(lq)) || null;
+    }
+    if (!target && pendingJump.tries++ < 10) {
+      jumpTimer = setTimeout(tryScrollToPendingTurn, 240);
+      return;
+    }
+    pendingJump = null;
+    if (target) {
+      try { target.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch {}
+      target.classList.add('keel-jump-flash');
+      setTimeout(() => { target?.classList.remove('keel-jump-flash'); }, 2600);
+    }
+  };
+
   const attachNativeSearchBridge = (boot: KeelClientBoot | null): void => {
     if (!boot?.config?.ux?.sessionFullTextSearch) {
       document.getElementById(SEARCH_BOX_ID)?.remove();
@@ -150,7 +205,7 @@ if (api) {
       const existing = dialog.querySelector(`#${SEARCH_BOX_ID}`);
       if (q.length < 2) { existing?.remove(); return; }
       searchDebounce = setTimeout(async () => {
-        const data = await api.apiFetch<{ results?: Array<{ conversationId: string; title?: string; turnNumber?: number; snippet?: string }> }>(
+        const data = await api.apiFetch<{ results?: Array<{ conversationId: string; title?: string; turnNumber?: number; stepIndex?: number | null; kind?: string; snippet?: string }> }>(
           `/api/search?q=${encodeURIComponent(q)}`
         );
         const items = data?.results || [];
@@ -162,17 +217,25 @@ if (api) {
           box.setAttribute('data-agy-ext-root', api.EXT_ROOT);
           dialog.appendChild(box);
         }
-        box.innerHTML = `<div class="keel-sr-head">Keel 全文匹配 (${items.length})</div>` + items.slice(0, 6).map(r => `
-          <div class="keel-sr-row" data-keel-sr-id="${r.conversationId}">
-            <div style="font-weight:500;">${String(r.title || '').replace(/</g, '&lt;')} <span style="opacity:.6;font-size:11px;">第 ${r.turnNumber} 轮</span></div>
+        const kindMap: Record<string, string> = { code: '代码', command: '命令', text: '正文' };
+        box.innerHTML = `<div class="keel-sr-head">Keel 全文匹配 (${items.length})</div>` + items.slice(0, 8).map(r => `
+          <div class="keel-sr-row" data-keel-sr-id="${r.conversationId}" data-keel-sr-turn="${r.turnNumber || 1}" data-keel-sr-step="${r.stepIndex ?? ''}">
+            <div style="font-weight:500;">${String(r.title || '').replace(/</g, '&lt;')} <span style="opacity:.6;font-size:11px;">第 ${r.turnNumber || 1} 轮</span><span class="keel-sr-tag">${kindMap[r.kind || 'text'] || '正文'}</span></div>
             <div style="font-size:11px;opacity:.72;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${String(r.snippet || '').replace(/</g, '&lt;')}</div>
           </div>`).join('');
         box.querySelectorAll('[data-keel-sr-id]').forEach(row => {
           row.addEventListener('click', () => {
             const id = row.getAttribute('data-keel-sr-id') || '';
+            const turnNumber = Number(row.getAttribute('data-keel-sr-turn') || 1);
+            const rawStep = row.getAttribute('data-keel-sr-step');
+            const stepIndex = rawStep !== null && rawStep !== '' && Number.isFinite(Number(rawStep)) ? Number(rawStep) : null;
+            pendingJump = { convId: id, turnNumber, stepIndex, query: q, tries: 0 };
+            if (jumpTimer) clearTimeout(jumpTimer);
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
             const { router } = api.getHostHandles?.() || {};
-            if (router?.navigate) { try { router.navigate({ to: `/c/${encodeURIComponent(id)}` }); return; } catch {} }
-            try { history.pushState({}, '', `/c/${encodeURIComponent(id)}`); window.dispatchEvent(new PopStateEvent('popstate')); } catch {}
+            if (router?.navigate) { try { router.navigate({ to: `/c/${encodeURIComponent(id)}` }); } catch {} }
+            else { try { history.pushState({}, '', `/c/${encodeURIComponent(id)}`); window.dispatchEvent(new PopStateEvent('popstate')); } catch {} }
+            jumpTimer = setTimeout(tryScrollToPendingTurn, 320);
           });
         });
       }, 220);
@@ -203,6 +266,8 @@ if (api) {
     },
     dispose() {
       if (searchDebounce) clearTimeout(searchDebounce);
+      if (jumpTimer) clearTimeout(jumpTimer);
+      pendingJump = null;
       document.getElementById(PROJ_MORE_ID)?.remove();
       document.querySelectorAll<HTMLElement>('[data-keel-proj-hid]').forEach(el => {
         el.style.display = '';

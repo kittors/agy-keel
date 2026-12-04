@@ -82,6 +82,7 @@ export interface WorkspaceUxConfig {
   sidebarProjectLimit: number;
   responseBranch: boolean;
   messageEdit: boolean;
+  autoApprovePermission: boolean;
   fileContextMenu: boolean;
   folderDropProject: boolean;
   folderDropPinTop: boolean;

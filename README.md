@@ -96,8 +96,8 @@ Download the latest `agy-keel-v*.tar.gz` (or `.zip`) and `SHA256SUMS.txt` from t
 sha256sum -c SHA256SUMS.txt
 
 # Extract and install into ~/.gemini/config/plugins/agy-keel
-tar -xzf agy-keel-v0.2.5.tar.gz
-cd agy-keel-v0.2.5
+tar -xzf agy-keel-v0.2.6.tar.gz
+cd agy-keel-v0.2.6
 sh ./install.sh
 ```
 

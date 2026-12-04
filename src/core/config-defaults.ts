@@ -104,6 +104,7 @@ export const DEFAULT_CONFIG: KeelConfig = Object.freeze({
     sidebarProjectLimit: 0,
     responseBranch: true,
     messageEdit: true,
+    autoApprovePermission: false,
     fileContextMenu: true,
     folderDropProject: true,
     folderDropPinTop: false,
