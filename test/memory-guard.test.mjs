@@ -332,3 +332,92 @@ test('collectProjectWorkspaces filters non-project paths and extractSessionTasks
   assert.equal(terminateSessionTaskProcess({ pid: 502, rawProcs: procs, currentPid: 300, allowedProjectServicePids: allowed, killFn: fakeKill }).ok, false);
   assert.deepEqual(killed, [[501, 'SIGTERM']]);
 });
+
+test('extractSessionTasks aggregates multiple sessions under one project and multiple categories within one session', () => {
+  const summaryIndex = new Map([
+    ['conv-a', {
+      id: 'conv-a',
+      title: '全栈联调会话',
+      projectId: 'proj-mall',
+      projectName: 'mall-web',
+      workspacePaths: ['/Users/dev/Developer/mall-web'],
+      parentId: '',
+      status: 'CASCADE_RUN_STATUS_RUNNING',
+      updatedAtMs: 5000
+    }],
+    ['conv-b', {
+      id: 'conv-b',
+      title: '数据库迁移会话',
+      projectId: 'proj-mall',
+      projectName: 'mall-web',
+      workspacePaths: ['/Users/dev/Developer/mall-web'],
+      parentId: '',
+      status: 'CASCADE_RUN_STATUS_RUNNING',
+      updatedAtMs: 4500
+    }]
+  ]);
+
+  const procs = [
+    { pid: 100, ppid: 1, mem_mb: 500, args: '/Applications/Antigravity.app/Contents/MacOS/Antigravity' },
+    { pid: 200, ppid: 100, mem_mb: 1400, args: '/Applications/Antigravity.app/Contents/Resources/bin/language_server --standalone' },
+    { pid: 300, ppid: 200, mem_mb: 48, args: 'node sidecar_sdk/register_loader.js keel' },
+    // conv-a 内同时运行：前端 Vite、后端 Go API、Redis、2 个 Go 测试（共 3 大分类 5 个进程）
+    { pid: 601, ppid: 200, mem_mb: 90, args: 'node /Users/dev/Developer/mall-web/node_modules/.bin/vite --port 5173' },
+    { pid: 602, ppid: 200, mem_mb: 45, args: 'go run ./cmd/api' },
+    { pid: 603, ppid: 200, mem_mb: 28, args: 'redis-server --port 6379' },
+    { pid: 604, ppid: 200, mem_mb: 55, args: 'go test ./internal/order/...' },
+    { pid: 605, ppid: 200, mem_mb: 42, args: 'go test ./internal/pay/...' },
+    // conv-b 属于同一个项目 mall-web，运行 Python 迁移脚本
+    { pid: 606, ppid: 200, mem_mb: 35, args: 'python3 scripts/migrate.py' }
+  ];
+  const listeningMap = new Map([
+    [601, [{ host: '127.0.0.1', port: 5173, endpoint: '127.0.0.1:5173', protocol: 'http', url: 'http://127.0.0.1:5173' }]],
+    [602, [{ host: '127.0.0.1', port: 8080, endpoint: '127.0.0.1:8080', protocol: 'http', url: 'http://127.0.0.1:8080' }]],
+    [603, [{ host: '127.0.0.1', port: 6379, endpoint: '127.0.0.1:6379', protocol: 'tcp', url: '' }]]
+  ]);
+  const procDetailsMap = new Map([
+    [601, { cwd: '/Users/dev/Developer/mall-web', convId: 'conv-a' }],
+    [602, { cwd: '/Users/dev/Developer/mall-web', convId: 'conv-a' }],
+    [603, { cwd: '/Users/dev/Developer/mall-web', convId: 'conv-a' }],
+    [604, { cwd: '/Users/dev/Developer/mall-web', convId: 'conv-a' }],
+    [605, { cwd: '/Users/dev/Developer/mall-web', convId: 'conv-a' }],
+    [606, { cwd: '/Users/dev/Developer/mall-web', convId: 'conv-b' }]
+  ]);
+
+  const tasks = extractSessionTasks(procs, {
+    lsPid: 200,
+    agMainPid: 100,
+    knownPids: new Set([100, 200, 300]),
+    selfPid: 300,
+    minDisplayMb: 15,
+    listeningMap,
+    procDetailsMap,
+    summaryIndex
+  });
+
+  // 同项目的两个会话（conv-a / conv-b）应聚合在唯一一级项目 mall-web 下
+  assert.equal(tasks.project_groups.length, 1);
+  const mall = tasks.project_groups[0];
+  assert.equal(mall.project_name, 'mall-web');
+  assert.equal(mall.session_count, 2);
+  assert.equal(mall.count, 6);
+  assert.equal(mall.port_count, 3);
+  assert.equal(mall.stoppable_count, 6);
+
+  // conv-a 内部按优先级有序聚合为 3 个分类：web(2) -> data(1) -> build(2)
+  const convA = mall.sessions.find(s => s.conversation_id === 'conv-a');
+  assert.ok(convA);
+  assert.deepEqual(convA.categories.map(c => [c.key, c.count]), [
+    ['web', 2],
+    ['data', 1],
+    ['build', 2]
+  ]);
+  assert.equal(convA.categories[0].label, '开发与接口服务');
+  assert.equal(convA.categories[1].label, '数据与容器服务');
+  assert.equal(convA.categories[2].label, '编译与测试任务');
+
+  // conv-b 内部应为单个 bg 分类
+  const convB = mall.sessions.find(s => s.conversation_id === 'conv-b');
+  assert.ok(convB);
+  assert.deepEqual(convB.categories.map(c => [c.key, c.count]), [['bg', 1]]);
+});
