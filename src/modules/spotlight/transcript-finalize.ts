@@ -210,3 +210,60 @@ export function parseTranscriptText(text: string, opts: FinalizeTranscriptOption
   feedChunk(state, String(text || ''), { fallbackMs: opts.fileMtimeMs ?? opts.nowMs ?? Date.now(), lang: opts.lang || 'zh-CN', flush: true });
   return finalizeTranscriptState(state, opts);
 }
+
+const SUMMARY_SUBAGENT_MAX_STALE_MS = 30 * 60 * 1000;
+const RUNNING_SUMMARY_STATUS_RE = /(?:RUNNING|CANCELLING)$/i;
+
+export function collectActiveSubagentsByRoot(
+  summaryIndex: Map<string, { id: string; parentId?: string; status?: string; updatedAtMs?: number }>,
+  apiMap: Map<string, {
+    parentId?: string;
+    parentConversationId?: string;
+    state?: { runState?: string };
+    metadata?: { parentId?: string; parentConversationId?: string };
+  }>,
+  nowMs = Date.now()
+): Map<string, number> {
+  const counts = new Map<string, number>();
+  const counted = new Set<string>();
+  const parentOf = (id: string): string => {
+    const api = apiMap.get(id);
+    const p = api?.parentId || api?.parentConversationId || api?.metadata?.parentId || api?.metadata?.parentConversationId || summaryIndex.get(id)?.parentId || '';
+    return String(p || '').trim();
+  };
+  const resolveRoot = (startParent: string): string => {
+    let cur = startParent;
+    const seen = new Set<string>();
+    for (let depth = 0; depth < 8 && cur && !seen.has(cur); depth++) {
+      seen.add(cur);
+      const next = parentOf(cur);
+      if (!next) break;
+      cur = next;
+    }
+    return cur;
+  };
+  const addSub = (subId: string, directParent: string): void => {
+    if (!subId || !directParent || counted.has(subId)) return;
+    const rootId = resolveRoot(directParent);
+    if (!rootId || rootId === subId || !VALID_CONV_ID_RE.test(rootId)) return;
+    counted.add(subId);
+    counts.set(rootId, (counts.get(rootId) || 0) + 1);
+  };
+
+  for (const [id, conv] of apiMap.entries()) {
+    const rs = conv?.state?.runState || '';
+    if (rs !== 'RUN_STATE_RUNNING' && rs !== 'RUN_STATE_CANCELLING') continue;
+    const p = parentOf(id);
+    if (p) addSub(id, p);
+  }
+  for (const rec of summaryIndex.values()) {
+    if (!rec.parentId || counted.has(rec.id)) continue;
+    const apiRs = apiMap.get(rec.id)?.state?.runState || '';
+    if (apiRs === 'RUN_STATE_IDLE') continue;
+    if (!RUNNING_SUMMARY_STATUS_RE.test(String(rec.status || ''))) continue;
+    const updated = Number(rec.updatedAtMs) || 0;
+    if (updated > 0 && nowMs - updated > SUMMARY_SUBAGENT_MAX_STALE_MS) continue;
+    addSub(rec.id, rec.parentId);
+  }
+  return counts;
+}

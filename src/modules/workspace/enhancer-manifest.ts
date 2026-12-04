@@ -16,6 +16,7 @@ export const CLIENT_INLINE_SLICE_PARTS: Record<string, readonly string[]> = {
     'spotlight/styles.ts',
     'spotlight/state.ts',
     'spotlight/utils.ts',
+    'spotlight/host-store.ts',
     'spotlight/sidebar-dom.ts',
     'spotlight/row-sync.ts',
     'spotlight/dock.ts',

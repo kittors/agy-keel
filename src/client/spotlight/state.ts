@@ -118,9 +118,11 @@ export interface SpotlightRuntime {
   navigateToConversation: (id: string) => void;
 }
 
+const spGlobalWin = typeof window !== 'undefined' ? window : null;
+
 export const spRt: SpotlightRuntime = {
-  api: window.__AGY_KEEL__,
-  extId: window.__AGY_KEEL__?.EXT_ROOT || 'agy-keel',
+  api: spGlobalWin?.__AGY_KEEL__,
+  extId: spGlobalWin?.__AGY_KEEL__?.EXT_ROOT || 'agy-keel',
   sessionMap: new Map(),
   priorityTelemetryCache: new Map(),
   localRunningSince: new Map(),

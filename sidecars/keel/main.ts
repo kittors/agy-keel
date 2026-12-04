@@ -7,7 +7,11 @@ export { startKeelMicrokernel, watchParentExit };
 
 const isEntrypoint = (() => {
   try {
-    return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(resolve(process.argv[1] || ''));
+    const selfPath = realpathSync(fileURLToPath(import.meta.url));
+    const argPath = realpathSync(resolve(process.argv[1] || ''));
+    return process.platform === 'win32'
+      ? selfPath.toLowerCase() === argPath.toLowerCase()
+      : selfPath === argPath;
   } catch {
     return false;
   }

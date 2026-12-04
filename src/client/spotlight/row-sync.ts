@@ -1,3 +1,4 @@
+import type { HostStoreActivity } from './host-store.ts';
 import type { NativeIndicator } from './sidebar-dom.ts';
 import { findNativeRelativeAgeEl, findNativeUnreadDotEl } from './sidebar-dom.ts';
 import type { SpotlightCfg, SpotlightSession } from './state.ts';
@@ -20,7 +21,8 @@ export function resolveRowSession(
   id: string,
   nowMs: number,
   indicator: NativeIndicator | null,
-  cfg: SpotlightCfg
+  cfg: SpotlightCfg,
+  hostActive: HostStoreActivity | null = null
 ): SpotlightSession {
   const fromBackend = spRt.sessionMap.get(id) || null;
   const sbState = row.getAttribute('data-agy-sb-state') || '';
@@ -29,12 +31,14 @@ export function resolveRowSession(
   const nativeAgeEl = !domRunning ? findNativeRelativeAgeEl(row) : null;
   const nativeShowsIdleAge = Boolean(nativeAgeEl);
   const domWaiting = sbState === 'waiting';
+  const storeActive = Boolean(hostActive);
+  const storeWaiting = hostActive?.status === 'waiting';
   const backendTrustedOverIdleAge = Boolean(fromBackend && (fromBackend.runStateSource === 'api' || fromBackend.status === 'waiting' || fromBackend.activityKind === 'subagent' || fromBackend.activityKind === 'background'));
   const backendActive = Boolean(fromBackend && ['running', 'waiting', 'cancelling'].includes(fromBackend.status) && (!nativeShowsIdleAge || backendTrustedOverIdleAge));
   const nativeUnreadDot = !domRunning && !domWaiting ? findNativeUnreadDotEl(row) : null;
 
   if (domRunning || domWaiting) spRt.lastDomActiveSeenMs.set(id, nowMs);
-  let isRunning = domRunning || domWaiting || backendActive;
+  let isRunning = domRunning || domWaiting || backendActive || storeActive;
   if (isRunning) {
     spRt.lastActiveSeenMs.set(id, nowMs);
     spRt.domIdleObservedAt.delete(id);
@@ -58,15 +62,18 @@ export function resolveRowSession(
 
   let status = 'idle';
   if (isRunning) {
-    if (fromBackend?.status === 'waiting' || domWaiting) status = 'waiting';
+    if (fromBackend?.status === 'waiting' || domWaiting || storeWaiting) status = 'waiting';
     else if (fromBackend?.status === 'cancelling') status = 'cancelling';
     else status = 'running';
   }
   const activityKind = isRunning
-    ? (status === 'waiting' ? 'waiting' : (fromBackend?.activityKind && fromBackend.activityKind !== 'idle' ? fromBackend.activityKind : (indicator?.kind === 'background' ? 'background' : 'main')))
+    ? (status === 'waiting' ? 'waiting' : (fromBackend?.activityKind && fromBackend.activityKind !== 'idle' ? fromBackend.activityKind : (hostActive?.activityKind || (indicator?.kind === 'background' ? 'background' : 'main'))))
     : 'idle';
 
-  const backendStartMs = backendActive ? (fromBackend?.activeTurnStartedAtMs || fromBackend?.lastTurnStartedAtMs || null) : null;
+  const backendStartMs = (backendActive ? (fromBackend?.activeTurnStartedAtMs || fromBackend?.lastTurnStartedAtMs || null) : null)
+    || fromBackend?.lastTurnStartedAtMs
+    || hostActive?.startedAtMs
+    || null;
   if (isRunning) {
     const started = backendStartMs || spRt.localRunningSince.get(id) || nowMs;
     spRt.localRunningSince.set(id, started);

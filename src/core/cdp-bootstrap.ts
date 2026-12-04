@@ -1,27 +1,27 @@
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { ConfigStore } from '../types/config.ts';
+import type { HostProcessInfo } from './cdp-host-process.ts';
 import {
   buildCleanHostEnv,
   detectHostProcess,
   parseDarwinHostProcessLine,
   parseLinuxHostProcessLine,
   parsePsElapsedSec,
-  spawnDetachedHostRelaunch,
-  type HostProcessInfo
+  spawnDetachedHostRelaunch
 } from './cdp-host-process.ts';
 import type { SharedCdpHub } from './cdp-hub.ts';
 import { atomicWriteJson } from './config.ts';
 import { CDP_BOOTSTRAP_STATE_PATH } from './paths.ts';
 
+export type { HostProcessInfo };
 export {
   buildCleanHostEnv,
   detectHostProcess,
   parseDarwinHostProcessLine,
   parseLinuxHostProcessLine,
   parsePsElapsedSec,
-  spawnDetachedHostRelaunch,
-  type HostProcessInfo
+  spawnDetachedHostRelaunch
 };
 
 export const COLD_START_MAX_UPTIME_SEC = 55;

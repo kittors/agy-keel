@@ -1,5 +1,6 @@
 import type { KeelClientState } from '../types.d.ts';
 import { hideDockPopover, removeDock, syncDock } from './dock.ts';
+import { spReadHostStoreActiveMap } from './host-store.ts';
 import { hideHoverCard, renderHoverCard, requestPriorityTelemetry } from './hover-card.ts';
 import { clearRow, resolveRowSession, upsertInlineTimer } from './row-sync.ts';
 import { findNativeActivityIndicator, findSidebarRows, getRowConversationId, startTipSuppression } from './sidebar-dom.ts';
@@ -81,6 +82,7 @@ if (spRt.api) {
 
     const nowMs = Date.now();
     const currentId = spGetCurrentConversationId();
+    const hostActiveMap = cfg.enabled ? spReadHostStoreActiveMap() : new Map();
     const rows = findSidebarRows();
     if (rows.length > 0) spSyncOpaqueSidebarBase(rows[0], false);
 
@@ -97,9 +99,9 @@ if (spRt.api) {
     }
 
     const resolvedById = new Map<string, SpotlightSession>();
-    const visibleIds = new Set<string>(primaryById.keys());
+    const visibleIds = new Set<string>([...primaryById.keys(), ...hostActiveMap.keys()]);
     for (const [id, primary] of primaryById.entries()) {
-      resolvedById.set(id, resolveRowSession(primary.row, id, nowMs, primary.indicator, cfg));
+      resolvedById.set(id, resolveRowSession(primary.row, id, nowMs, primary.indicator, cfg, hostActiveMap.get(id) || null));
     }
 
     for (const { row, id, indicator } of rowEntries) {
@@ -122,7 +124,7 @@ if (spRt.api) {
       upsertInlineTimer(row, session, nowMs, indicator?.el || null, cfg);
     }
 
-    syncDock(resolvedById, nowMs, cfg);
+    syncDock(resolvedById, hostActiveMap, nowMs, cfg);
     pruneMaps(nowMs, visibleIds);
 
     if (spRt.hoveredRow && spRt.hoveredRow.isConnected && spRt.hoveredSessionId) renderHoverCard(spRt.hoveredRow, spRt.hoveredSessionId);

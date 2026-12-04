@@ -1,18 +1,7 @@
+import type { HostStoreActivity } from './host-store.ts';
+import { spBuildHostStoreDockSession } from './host-store.ts';
 import type { SpotlightCfg, SpotlightSession } from './state.ts';
-import {
-  SP_COMPLETED_TTL_MS,
-  SP_DOCK_TEST_ID,
-  SP_EXT_ATTR,
-  SP_REFOCUS_COMPLETED_HOLD_MS,
-  spAcknowledgeCompleted,
-  spGetCfg,
-  spGetCurrentConversationId,
-  spIsWindowFocused,
-  spMarkSessionCompleted,
-  spPersistCompleted,
-  spRt,
-  spSetDockCollapsed
-} from './state.ts';
+import { SP_COMPLETED_TTL_MS, SP_DOCK_TEST_ID, SP_EXT_ATTR, SP_REFOCUS_COMPLETED_HOLD_MS, spAcknowledgeCompleted, spGetCfg, spGetCurrentConversationId, spIsWindowFocused, spMarkSessionCompleted, spPersistCompleted, spRt, spSetDockCollapsed } from './state.ts';
 import { spCopyText, spFormatCompact } from './utils.ts';
 
 function findDockMountAnchor(): { parent: Element; before: ChildNode | null } | null {
@@ -268,12 +257,16 @@ export function removeDock(): void {
   spRt.dockOrderTime.clear();
 }
 
-function collectDockSessions(resolvedById: Map<string, SpotlightSession>, nowMs: number, cfg: SpotlightCfg): SpotlightSession[] {
+function collectDockSessions(resolvedById: Map<string, SpotlightSession>, hostActiveMap: Map<string, HostStoreActivity>, nowMs: number, cfg: SpotlightCfg): SpotlightSession[] {
   const merged = new Map<string, SpotlightSession>();
   const currentId = spGetCurrentConversationId();
   const focused = spIsWindowFocused();
   for (const [id, session] of resolvedById.entries()) {
     if (['waiting', 'running', 'cancelling', 'completed'].includes(session.status)) merged.set(id, session);
+  }
+  for (const [id, entry] of hostActiveMap.entries()) {
+    if (merged.has(id)) continue;
+    merged.set(id, spBuildHostStoreDockSession(entry, spRt.sessionMap.get(id) || null, nowMs));
   }
   for (const [id, item] of spRt.sessionMap.entries()) {
     if (resolvedById.has(id) || merged.has(id)) continue;
@@ -326,9 +319,9 @@ function collectDockSessions(resolvedById: Map<string, SpotlightSession>, nowMs:
   });
 }
 
-export function syncDock(resolvedById: Map<string, SpotlightSession>, nowMs: number, cfg: SpotlightCfg): void {
+export function syncDock(resolvedById: Map<string, SpotlightSession>, hostActiveMap: Map<string, HostStoreActivity>, nowMs: number, cfg: SpotlightCfg): void {
   if (!cfg.enabled || !cfg.showActiveDock) { removeDock(); return; }
-  const items = collectDockSessions(resolvedById, nowMs, cfg);
+  const items = collectDockSessions(resolvedById, hostActiveMap, nowMs, cfg);
   if (items.length === 0) {
     const hasGraceDom = [...spRt.lastDomActiveSeenMs.values()].some(ts => nowMs - ts <= 1200);
     if (spRt.dockEl?.isConnected && spRt.lastDockItems.length > 0 && hasGraceDom) {

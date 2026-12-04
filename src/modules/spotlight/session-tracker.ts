@@ -6,6 +6,7 @@ import { ANTIGRAVITY_DIR } from '../../core/paths.ts';
 import {
   COMPLETED_RETENTION_MS,
   VALID_CONV_ID_RE,
+  collectActiveSubagentsByRoot,
   finalizeTranscriptState,
   parseTranscriptText
 } from './transcript-finalize.ts';
@@ -205,6 +206,7 @@ export function createSessionTracker({
       || apiConv?.metadata?.parentId || apiConv?.metadata?.parentConversationId || apiConv?.metadata?.isSubagent
     );
 
+    const activeSubagentsByRoot = collectActiveSubagentsByRoot(summaryIndex, apiMap, nowMs);
     const hasSummaryDb = summaryIndex.size > 0;
     const fallbackBrainIds = apiResult.available
       ? []
@@ -212,8 +214,8 @@ export function createSessionTracker({
         .map(f => f.id)
         .filter(id => !isSubagent(id, null) && (!hasSummaryDb || summaryIndex.has(id)));
     const idSet = apiResult.available
-      ? new Set([...apiMap.keys(), ...completedRecords.keys(), ...prevActiveSessions.keys(), ...priorityTelemetryIds])
-      : new Set([...fallbackBrainIds, ...completedRecords.keys(), ...priorityTelemetryIds]);
+      ? new Set([...apiMap.keys(), ...activeSubagentsByRoot.keys(), ...completedRecords.keys(), ...prevActiveSessions.keys(), ...priorityTelemetryIds])
+      : new Set([...fallbackBrainIds, ...activeSubagentsByRoot.keys(), ...completedRecords.keys(), ...priorityTelemetryIds]);
 
     const candidateIds = [...idSet].filter(id => !isSubagent(id, apiMap.get(id) || null));
     const batchTelem = telemetryStore?.getBatchLightSummaries?.(candidateIds) || null;
@@ -239,7 +241,8 @@ export function createSessionTracker({
       }
       if (!parsed && !apiConv) continue;
 
-      const hasBgWork = (parsed?.backgroundTasks || 0) > 0 || (parsed?.subagents || 0) > 0;
+      const liveSubagents = Math.max(parsed?.subagents || 0, activeSubagentsByRoot.get(id) || 0);
+      const hasBgWork = (parsed?.backgroundTasks || 0) > 0 || liveSubagents > 0;
       let status: 'idle' | 'running' | 'waiting' | 'completed' = 'idle';
       let activityKind = 'idle';
 
@@ -251,9 +254,9 @@ export function createSessionTracker({
           status = 'running';
           activityKind = (parsed?.backgroundTasks || 0) > 0 ? 'background' : 'subagent';
         }
-      } else if (parsed?.inferredRunning) {
+      } else if (parsed?.inferredRunning || hasBgWork) {
         status = 'running';
-        activityKind = (parsed?.backgroundTasks || 0) > 0 ? 'background' : ((parsed?.subagents || 0) > 0 ? 'subagent' : 'main');
+        activityKind = (parsed?.backgroundTasks || 0) > 0 ? 'background' : (liveSubagents > 0 ? 'subagent' : 'main');
       }
 
       const isActive = status === 'running';
@@ -337,7 +340,7 @@ export function createSessionTracker({
         lastTurnDurationMs,
         updatedAtMs,
         backgroundTasks: parsed?.backgroundTasks || 0,
-        subagents: parsed?.subagents || 0,
+        subagents: liveSubagents,
         turnCount: parsed?.turnCount || 0,
         currentTurnNumber: parsed?.turnCount || 0,
         lastActivityAtMs: updatedAtMs,

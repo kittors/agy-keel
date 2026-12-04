@@ -133,22 +133,25 @@ export async function detectHostProcess(platform = process.platform): Promise<Ho
   }
   if (platform === 'win32') {
     try {
-      const psScript = 'Get-CimInstance Win32_Process -Filter "Name=\'Antigravity.exe\'" | Where-Object { $_.CommandLine -notmatch "--type=|sidecar_sdk" } | Select-Object ProcessId,ExecutablePath,CommandLine,CreationDate | ConvertTo-Json -Compress';
+      const psScript = 'Get-CimInstance Win32_Process -Filter "Name=\'Antigravity.exe\'" | Where-Object { $_.CommandLine -notmatch "--type=|sidecar_sdk|crashpad" } | Select-Object ProcessId,ExecutablePath,CommandLine,CreationDate | ConvertTo-Json -Compress';
       const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-Command', psScript], { timeout: 5000 });
       const raw = JSON.parse(String(stdout || 'null')) as Record<string, unknown> | Array<Record<string, unknown>> | null;
-      const item = Array.isArray(raw) ? raw[0] : raw;
-      if (!item || !item.ProcessId) return null;
-      const cmd = String(item.CommandLine || '');
-      const exe = String(item.ExecutablePath || '');
-      const mDate = /\/Date\((\d+)\)\//.exec(String(item.CreationDate || ''));
-      const uptimeSec = mDate ? Math.max(0, Math.floor((Date.now() - Number(mDate[1])) / 1000)) : 9999;
-      return {
-        pid: Number(item.ProcessId),
-        uptimeSec,
-        appPath: exe,
-        execPath: exe,
-        hasRemoteDebugArg: /--remote-debugging-port(?:=|\s|$)/i.test(cmd)
-      };
+      const list = Array.isArray(raw) ? raw : (raw ? [raw] : []);
+      const matches: HostProcessInfo[] = [];
+      for (const item of list) {
+        const pid = Number(item?.ProcessId);
+        if (!Number.isInteger(pid) || pid <= 1 || pid === process.pid) continue;
+        const cmd = String(item.CommandLine || '');
+        const exe = String(item.ExecutablePath || '');
+        const rawDate = String(item.CreationDate || '');
+        const mDate = /\/Date\((\d+)\)\//.exec(rawDate);
+        const createdMs = mDate ? Number(mDate[1]) : Date.parse(rawDate);
+        const uptimeSec = Number.isFinite(createdMs) ? Math.max(0, Math.floor((Date.now() - createdMs) / 1000)) : 9999;
+        matches.push({ pid, uptimeSec, appPath: exe, execPath: exe, hasRemoteDebugArg: /--remote-debugging-port(?:=|\s|$)/i.test(cmd) });
+      }
+      if (!matches.length) return null;
+      matches.sort((a, b) => a.uptimeSec - b.uptimeSec);
+      return matches[0];
     } catch {
       return null;
     }
@@ -211,6 +214,7 @@ export function spawnDetachedHostRelaunch(opts: {
       stdio: 'ignore',
       env: cleanEnv
     });
+    child.on('error', () => {});
     child.unref();
     return { ok: true };
   }
@@ -238,6 +242,7 @@ export function spawnDetachedHostRelaunch(opts: {
       stdio: 'ignore',
       env: cleanEnv
     });
+    child.on('error', () => {});
     child.unref();
     return { ok: true };
   }
@@ -258,6 +263,7 @@ export function spawnDetachedHostRelaunch(opts: {
       '-NoProfile', '-WindowStyle', 'Hidden', '-Command',
       `& { ${ps} } -TargetPid ${hostProc.pid} -Exe '${hostProc.execPath.replace(/'/g, "''")}' -Mem '${gomemlimit.replace(/'/g, "''")}' -Gc '${gogc.replace(/'/g, "''")}'`
     ], { detached: true, stdio: 'ignore', env: cleanEnv });
+    child.on('error', () => {});
     child.unref();
     return { ok: true };
   }
