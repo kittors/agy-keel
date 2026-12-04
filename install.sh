@@ -32,4 +32,4 @@ if command -v agy >/dev/null 2>&1; then
   agy plugin validate "$TARGET_DIR" --strict || true
 fi
 
-echo "[agy-keel] Done. Restart Antigravity after your active task finishes to load the Keel microkernel."
+echo "[agy-keel] Done. Enable immediately with: agy plugin enable agy-keel (or restart Antigravity after active tasks finish)."

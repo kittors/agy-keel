@@ -5,9 +5,15 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   verify:
+    name: Verify & Test (${{ matrix.os }}, Node ${{ matrix.node }})
     strategy:
       fail-fast: false
       matrix:
@@ -15,17 +21,38 @@ jobs:
         node: [22, 24]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js ${{ matrix.node }}
+        uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
-      - name: Verify manifest, syntax, and bundle budgets
+
+      - name: Verify manifests, syntax, and architecture budgets
         run: npm run verify
-      - name: Run test suite
+
+      - name: Run full test suite
         run: npm test
-      - name: Verify release archive build
+
+      - name: Build and validate plugin release archives
         if: matrix.os == 'ubuntu-latest' && matrix.node == 22
         run: |
           npm run pack:plugin
           ls -la dist/
           (cd dist && sha256sum -c SHA256SUMS.txt)
+          mkdir -p /tmp/keel-verify-unpack
+          tar -xzf dist/agy-keel-*.tar.gz -C /tmp/keel-verify-unpack
+          test -f /tmp/keel-verify-unpack/agy-keel-*/plugin.json
+          test -f /tmp/keel-verify-unpack/agy-keel-*/sidecars/keel/main.mjs
+          test -f /tmp/keel-verify-unpack/agy-keel-*/install.sh
+          test -f /tmp/keel-verify-unpack/agy-keel-*/README.md
+          test -f /tmp/keel-verify-unpack/agy-keel-*/README_ZH.md
+
+      - name: Upload verified build artifacts
+        if: matrix.os == 'ubuntu-latest' && matrix.node == 22
+        uses: actions/upload-artifact@v4
+        with:
+          name: agy-keel-plugin-dist
+          path: dist/*
+          retention-days: 14
