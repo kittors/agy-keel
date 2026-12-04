@@ -28,8 +28,15 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
+          cache: npm
 
-      - name: Verify manifests, syntax, and architecture budgets
+      - name: Install devDependencies for TypeScript typecheck
+        run: npm ci
+
+      - name: TypeScript strict typecheck
+        run: npm run typecheck
+
+      - name: Verify manifests, pure TS rules, and architecture budgets
         run: npm run verify
 
       - name: Run full test suite
@@ -44,7 +51,9 @@ jobs:
           mkdir -p /tmp/keel-verify-unpack
           tar -xzf dist/agy-keel-*.tar.gz -C /tmp/keel-verify-unpack
           test -f /tmp/keel-verify-unpack/agy-keel-*/plugin.json
-          test -f /tmp/keel-verify-unpack/agy-keel-*/sidecars/keel/main.mjs
+          test -f /tmp/keel-verify-unpack/agy-keel-*/sidecars/keel/main.ts
+          test -f /tmp/keel-verify-unpack/agy-keel-*/src/server/main.ts
+          test -f /tmp/keel-verify-unpack/agy-keel-*/tsconfig.json
           test -f /tmp/keel-verify-unpack/agy-keel-*/install.sh
           test -f /tmp/keel-verify-unpack/agy-keel-*/README.md
           test -f /tmp/keel-verify-unpack/agy-keel-*/README_ZH.md

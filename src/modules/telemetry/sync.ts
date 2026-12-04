@@ -1,0 +1,289 @@
+import { existsSync, readdirSync, statSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import type { AccountDirectory } from './accounts.ts';
+import { resolveAccountAt } from './accounts.ts';
+import type { DecodedGenerationRow, ModelPricingRate } from './decoder.ts';
+import {
+  decodeGenerationRow,
+  decodeStepMetaStartedMs,
+  decodeStepTimings,
+  estimateUsageCostUsd
+} from './decoder.ts';
+import type { SqliteDb, SqlParam } from './sqlite.ts';
+import { DatabaseSync, fileStamp, toDayKey } from './sqlite.ts';
+import type { StepStatsCacheEntry } from './step-stats.ts';
+
+export type { ConversationStepStats, StepStatsCacheEntry } from './step-stats.ts';
+export { collectDescendantConvIds, readConversationStepStats } from './step-stats.ts';
+
+export interface TelemetryRuntimeContext {
+  ensureOpen(): SqliteDb | null;
+  refreshRatesIfNeeded(nowMs?: number): ModelPricingRate[];
+  refreshAccountDirIfNeeded(nowMs?: number): AccountDirectory;
+  conversationsDir: string;
+  cliConversationsDir: string;
+  appDataDir: string;
+  stepStatsCache: Map<string, StepStatsCacheEntry>;
+  getLastSyncMs(): number;
+  setLastSyncMs(ms: number): void;
+}
+
+export interface SyncAllResult {
+  scanned: number;
+  inserted: number;
+  total: number;
+  remaining: number;
+  available: boolean;
+}
+
+export interface WaitingStepInfo {
+  idx: number;
+  startedAtMs: number | null;
+}
+
+export function syncSingleDbFile(
+  ctx: TelemetryRuntimeContext,
+  filePath: string,
+  source: string,
+  nowMs = Date.now()
+): number {
+  const store = ctx.ensureOpen();
+  if (!store || !DatabaseSync || !existsSync(filePath)) return 0;
+
+  const convId = basename(filePath, '.db');
+  const stamp = fileStamp(filePath);
+  const cursor = store.prepare('SELECT stamp, last_idx FROM file_cursors WHERE file_path = ?').get(filePath);
+  if (cursor && cursor.stamp === stamp) return 0;
+
+  let lastIdx = Number.isInteger(cursor?.last_idx) ? Number(cursor?.last_idx) : -1;
+  let srcDb: SqliteDb | null = null;
+  let inserted = 0;
+
+  try {
+    srcDb = new DatabaseSync(filePath, { readOnly: true });
+    srcDb.exec('PRAGMA query_only=ON; PRAGMA busy_timeout=250; PRAGMA cache_size=-256; PRAGMA mmap_size=0;');
+
+    if (lastIdx >= 0) {
+      const meta = srcDb.prepare('SELECT MAX(idx) AS maxIdx FROM gen_metadata').get();
+      const maxIdx = meta?.maxIdx === null || meta?.maxIdx === undefined ? -1 : Number(meta.maxIdx);
+      if (maxIdx < lastIdx) lastIdx = -1;
+    }
+
+    const stepTimeMap = new Map<number, number>();
+    try {
+      const stStmt = srcDb.prepare('SELECT idx, metadata FROM steps ORDER BY idx');
+      for (const sRow of stStmt.iterate()) {
+        const tm = decodeStepTimings(sRow.metadata as Uint8Array | null);
+        if (!tm) continue;
+        const best = tm.createdMs || tm.startedMs || tm.completedMs || tm.finishedMs || tm.viewableMs;
+        if (best && best > 1e12) stepTimeMap.set(Number(sRow.idx), best);
+      }
+    } catch {}
+
+    const prevRow = store.prepare(
+      'SELECT ts_ms, cache_read_tokens FROM requests WHERE conversation_id = ? ORDER BY idx DESC LIMIT 1'
+    ).get(convId);
+    let prevTs = Number(prevRow?.ts_ms) || 0;
+    let prevCache = Number(prevRow?.cache_read_tokens) || 0;
+
+    const fStat = statSync(filePath);
+    const fileMtimeMs = fStat.mtimeMs || nowMs;
+    const fileBirthMs = (fStat.birthtimeMs && fStat.birthtimeMs > 1e12 && fStat.birthtimeMs <= fileMtimeMs)
+      ? fStat.birthtimeMs
+      : Math.max(0, fileMtimeMs - 600_000);
+
+    const activeRates = ctx.refreshRatesIfNeeded(nowMs);
+    const { timeline: acctTimeline } = ctx.refreshAccountDirIfNeeded(nowMs);
+
+    const decodedList: Array<{ rowIdx: number; g: DecodedGenerationRow; tsMs: number | null }> = [];
+    const srcStmt = srcDb.prepare('SELECT idx, data FROM gen_metadata WHERE idx > ? ORDER BY idx');
+    for (const row of srcStmt.iterate(lastIdx)) {
+      const rowIdx = Number(row.idx);
+      if (Number.isFinite(rowIdx) && rowIdx > lastIdx) lastIdx = rowIdx;
+      let g: DecodedGenerationRow;
+      try {
+        g = decodeGenerationRow(row.data as Uint8Array);
+      } catch {
+        continue;
+      }
+      let resolvedTs = g.createdMs;
+      if (!resolvedTs && Array.isArray(g.stepIndices) && g.stepIndices.length) {
+        for (const si of g.stepIndices) {
+          const stMs = stepTimeMap.get(si);
+          if (stMs) { resolvedTs = stMs; break; }
+        }
+      }
+      decodedList.push({ rowIdx, g, tsMs: resolvedTs });
+    }
+
+    if (decodedList.length > 0) {
+      const knownAnchors: Array<{ i: number; ts: number }> = [];
+      for (let i = 0; i < decodedList.length; i++) {
+        const ts = decodedList[i].tsMs;
+        if (ts) knownAnchors.push({ i, ts });
+      }
+      for (let i = 0; i < decodedList.length; i++) {
+        if (decodedList[i].tsMs) continue;
+        if (knownAnchors.length > 0) {
+          let prevA: { i: number; ts: number } | null = null;
+          let nextA: { i: number; ts: number } | null = null;
+          for (const a of knownAnchors) {
+            if (a.i < i) prevA = a;
+            else if (a.i > i && !nextA) { nextA = a; break; }
+          }
+          if (prevA && nextA) {
+            const frac = (i - prevA.i) / Math.max(1, nextA.i - prevA.i);
+            decodedList[i].tsMs = Math.round(prevA.ts + (nextA.ts - prevA.ts) * frac);
+          } else if (prevA) {
+            decodedList[i].tsMs = prevA.ts + (i - prevA.i) * 15_000;
+          } else if (nextA) {
+            decodedList[i].tsMs = Math.max(1e12, nextA.ts - (nextA.i - i) * 15_000);
+          }
+        } else {
+          const frac = decodedList.length === 1 ? 1 : (i / (decodedList.length - 1));
+          decodedList[i].tsMs = Math.round(fileBirthMs + (fileMtimeMs - fileBirthMs) * frac);
+        }
+      }
+    }
+
+    const insertStmt = store.prepare(`
+      INSERT OR REPLACE INTO requests (
+        id, conversation_id, source, idx, ts_ms, day, model, role,
+        account_email, error_msg, retries,
+        input_tokens, cache_read_tokens, output_tokens, thinking_tokens,
+        ttft_ms, streaming_ms, tps, cost_usd, cache_drop
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    const rowsToWrite: SqlParam[][] = [];
+    for (const item of decodedList) {
+      const { rowIdx, g } = item;
+      const tsMs = Math.round(item.tsMs || fileMtimeMs);
+      const totalIn = g.inputTokens + g.cacheReadTokens;
+      const hitRate = totalIn > 0 ? g.cacheReadTokens / totalIn : 1;
+      const isShortGap = prevTs > 0 && tsMs >= prevTs && (tsMs - prevTs) <= 5 * 60_000;
+      const cacheDrop = isShortGap && prevCache >= 10_000 && totalIn >= 10_000 && hitRate < 0.15 ? 1 : 0;
+
+      const costUsd = estimateUsageCostUsd({
+        model: g.modelName,
+        role: g.role,
+        inputTokens: g.inputTokens,
+        cacheReadTokens: g.cacheReadTokens,
+        outputTokens: g.outputTokens
+      }, activeRates);
+
+      const accountEmail = resolveAccountAt(acctTimeline, tsMs);
+      rowsToWrite.push([
+        `${source}:${convId}:${rowIdx}`,
+        convId,
+        source,
+        rowIdx,
+        tsMs,
+        toDayKey(tsMs),
+        g.modelName || 'Unknown',
+        g.role || '',
+        accountEmail,
+        g.error || '',
+        g.retries || 0,
+        g.inputTokens,
+        g.cacheReadTokens,
+        g.outputTokens,
+        g.thinkingTokens,
+        g.ttftMs,
+        g.streamingMs,
+        g.tps,
+        costUsd,
+        cacheDrop
+      ]);
+
+      prevTs = tsMs;
+      prevCache = g.cacheReadTokens;
+    }
+
+    store.exec('BEGIN');
+    try {
+      for (const args of rowsToWrite) {
+        insertStmt.run(...args);
+        inserted++;
+      }
+      store.prepare(`
+        INSERT OR REPLACE INTO file_cursors (file_path, source, conversation_id, stamp, last_idx, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `).run(filePath, source, convId, stamp, lastIdx, nowMs);
+      store.exec('COMMIT');
+    } catch (err) {
+      try { store.exec('ROLLBACK'); } catch {}
+      throw err;
+    }
+  } catch {
+    return 0;
+  } finally {
+    try { srcDb?.exec('PRAGMA shrink_memory;'); } catch {}
+    try { srcDb?.close(); } catch {}
+  }
+
+  return inserted;
+}
+
+export function listCandidateDbFiles(
+  conversationsDir: string,
+  cliConversationsDir: string
+): Array<{ full: string; source: string; mtimeMs: number }> {
+  const candidates: Array<{ full: string; source: string; mtimeMs: number }> = [];
+  const collectDir = (dir: string, source: string): void => {
+    if (!dir || !existsSync(dir)) return;
+    try {
+      for (const name of readdirSync(dir)) {
+        if (!name.endsWith('.db')) continue;
+        const full = join(dir, name);
+        try {
+          const st = statSync(full);
+          if (st.isFile()) candidates.push({ full, source, mtimeMs: st.mtimeMs });
+        } catch {}
+      }
+    } catch {}
+  };
+  collectDir(conversationsDir, 'desktop');
+  collectDir(cliConversationsDir, 'cli');
+  candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  return candidates;
+}
+
+export function syncAll(
+  ctx: TelemetryRuntimeContext,
+  { maxFilesPerScan = 300, offset = 0, nowMs = Date.now() } = {}
+): SyncAllResult {
+  const store = ctx.ensureOpen();
+  if (!store) return { scanned: 0, inserted: 0, total: 0, remaining: 0, available: false };
+  const candidates = listCandidateDbFiles(ctx.conversationsDir, ctx.cliConversationsDir);
+  const slice = candidates.slice(offset, offset + maxFilesPerScan);
+  let scanned = 0;
+  let inserted = 0;
+  for (const c of slice) {
+    scanned++;
+    inserted += syncSingleDbFile(ctx, c.full, c.source, nowMs);
+  }
+  try { store.exec('PRAGMA shrink_memory;'); } catch {}
+  ctx.setLastSyncMs(nowMs);
+  const remaining = Math.max(0, candidates.length - (offset + slice.length));
+  return { scanned, inserted, total: candidates.length, remaining, available: true };
+}
+
+export function getWaitingStep(conversationsDir: string, conversationId: string): WaitingStepInfo | null {
+  if (!DatabaseSync || !conversationId || !conversationsDir) return null;
+  const dbPath = join(conversationsDir, `${conversationId}.db`);
+  if (!existsSync(dbPath)) return null;
+  let srcDb: SqliteDb | null = null;
+  try {
+    srcDb = new DatabaseSync(dbPath, { readOnly: true });
+    srcDb.exec('PRAGMA query_only=ON; PRAGMA busy_timeout=150; PRAGMA cache_size=-128; PRAGMA mmap_size=0;');
+    const wRow = srcDb.prepare('SELECT idx, metadata FROM steps WHERE status = 9 ORDER BY idx DESC LIMIT 1').get();
+    if (!wRow) return null;
+    return { idx: Number(wRow.idx), startedAtMs: decodeStepMetaStartedMs(wRow.metadata as Uint8Array | null) };
+  } catch {
+    return null;
+  } finally {
+    try { srcDb?.exec('PRAGMA shrink_memory;'); } catch {}
+    try { srcDb?.close(); } catch {}
+  }
+}

@@ -1,0 +1,67 @@
+import { searchConversations } from '../modules/telemetry/search.ts';
+import { sendJson } from './http-utils.ts';
+import type { RouteContext } from './types.ts';
+
+export async function handleTelemetryRoutes(ctx: RouteContext): Promise<boolean> {
+  const { req, res, url, configStore, cdpHub } = ctx;
+  if ((req.method || 'GET') !== 'GET') return false;
+
+  if (url.pathname === '/api/usage') {
+    const store = ctx.getTelemetry();
+    const range = url.searchParams.get('range') || configStore.get().overviewRange || 'month';
+    const fromMs = url.searchParams.get('from');
+    const toMs = url.searchParams.get('to');
+    const account = url.searchParams.get('account') || 'all';
+    sendJson(res, 200, store ? store.getDashboard({ range, fromMs, toMs, account }) : { available: false, range, account });
+    return true;
+  }
+
+  if (url.pathname === '/api/quota') {
+    const store = ctx.getTelemetry();
+    const forceRefresh = url.searchParams.get('refresh') === '1';
+    const live = await cdpHub.inspectUserQuota({ forceRefresh }).catch(() => null);
+    const out = store
+      ? store.getQuotaDashboard(live)
+      : { available: false, source: 'disabled', email: '', subscription: null, groups: [], fetchedAt: Date.now() };
+    sendJson(res, 200, out);
+    return true;
+  }
+
+  if (url.pathname === '/api/usage/requests') {
+    const store = ctx.getTelemetry();
+    const out = store
+      ? store.queryRequests({
+          page: url.searchParams.get('page') ?? undefined,
+          pageSize: url.searchParams.get('pageSize') ?? undefined,
+          range: url.searchParams.get('range') || 'all',
+          fromMs: url.searchParams.get('from'),
+          toMs: url.searchParams.get('to'),
+          account: url.searchParams.get('account') || 'all',
+          model: url.searchParams.get('model') || '',
+          status: url.searchParams.get('status') || 'all',
+          onlyCacheDrop: url.searchParams.get('onlyCacheDrop') === '1',
+          search: url.searchParams.get('search') || '',
+          conversationId: url.searchParams.get('conversationId') || ''
+        })
+      : { total: 0, page: 1, pageSize: 25, items: [] };
+    sendJson(res, 200, out);
+    return true;
+  }
+
+  if (url.pathname === '/api/usage/session') {
+    const store = ctx.getTelemetry();
+    const cid = String(url.searchParams.get('id') || '').trim();
+    const detailed = url.searchParams.get('detailed') !== '0';
+    const data = store && cid ? store.getSessionSummary(cid, null, { detailed }) : null;
+    sendJson(res, 200, { ok: Boolean(data), session: data });
+    return true;
+  }
+
+  if (url.pathname === '/api/search') {
+    const q = url.searchParams.get('q') || '';
+    sendJson(res, 200, searchConversations(q));
+    return true;
+  }
+
+  return false;
+}

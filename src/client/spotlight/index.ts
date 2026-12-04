@@ -1,0 +1,254 @@
+import type { KeelClientState } from '../types.d.ts';
+import { hideDockPopover, removeDock, syncDock } from './dock.ts';
+import { hideHoverCard, renderHoverCard, requestPriorityTelemetry } from './hover-card.ts';
+import { clearRow, resolveRowSession, upsertInlineTimer } from './row-sync.ts';
+import { findNativeActivityIndicator, findSidebarRows, getRowConversationId, startTipSuppression } from './sidebar-dom.ts';
+import type { SpotlightSession } from './state.ts';
+import {
+  SP_COMPLETED_TTL_MS,
+  SP_DOCK_COLLAPSED_KEY,
+  SP_EXT_ATTR,
+  SP_STYLE_ID,
+  spAcknowledgeCompleted,
+  spExtractConversationId,
+  spGetCfg,
+  spGetCurrentConversationId,
+  spLoadPersistedCompleted,
+  spPersistCompleted,
+  spRt
+} from './state.ts';
+import { buildSpotlightStyles } from './styles.ts';
+import { spIsInteractiveEl, spSyncOpaqueSidebarBase } from './utils.ts';
+
+if (spRt.api) {
+  const api = spRt.api;
+  let colorSchemeMql: MediaQueryList | null = null;
+
+  const navigateToConversation = (id: string): void => {
+    if (!id) return;
+    if (spRt.completedSessions.has(id)) spAcknowledgeCompleted(id, Date.now());
+    hideDockPopover(true);
+    hideHoverCard();
+    for (const link of document.querySelectorAll<HTMLAnchorElement>('a[href^="/c/"]')) {
+      if (link.closest?.(`[${SP_EXT_ATTR}="${spRt.extId}"]`)) continue;
+      if (spExtractConversationId(link.getAttribute('href') || '') === id) {
+        link.click();
+        scheduleSync();
+        return;
+      }
+    }
+    const { router } = api.getHostHandles?.() || {};
+    if (router?.navigate) {
+      try { router.navigate({ to: `/c/${encodeURIComponent(id)}` }); scheduleSync(); return; } catch {}
+    }
+    try {
+      history.pushState({}, '', `/c/${encodeURIComponent(id)}`);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+      scheduleSync();
+    } catch {}
+  };
+  api.navigateToConversation = navigateToConversation;
+  spRt.navigateToConversation = navigateToConversation;
+
+  const pruneMaps = (nowMs: number, visibleIds: Set<string>): void => {
+    if (nowMs - spRt.lastPruneMs < 60_000) return;
+    spRt.lastPruneMs = nowMs;
+    for (const [id, ts] of spRt.ackedCompletedAt.entries()) if (nowMs - ts > SP_COMPLETED_TTL_MS * 2) spRt.ackedCompletedAt.delete(id);
+    for (const [id, ts] of spRt.recentClickAckMs.entries()) if (nowMs - ts > 60_000) spRt.recentClickAckMs.delete(id);
+    let dirty = false;
+    for (const [id, entry] of spRt.completedSessions.entries()) {
+      if (nowMs - entry.completedAtMs > SP_COMPLETED_TTL_MS) { spRt.completedSessions.delete(id); dirty = true; }
+    }
+    if (dirty) spPersistCompleted();
+    for (const map of [spRt.domIdleObservedAt, spRt.localRunningSince, spRt.localPausedElapsed, spRt.activeObserved] as Array<Map<string, unknown>>) {
+      for (const id of map.keys()) if (!spRt.sessionMap.has(id) && !visibleIds.has(id)) map.delete(id);
+    }
+    if (spRt.requestedTelemetryIds.size > 120) spRt.requestedTelemetryIds.clear();
+    if (spRt.priorityTelemetryCache.size > 120) spRt.priorityTelemetryCache.clear();
+  };
+
+  const syncAll = (): void => {
+    if (spRt.destroyed) return;
+    const cfg = spGetCfg();
+    api.injectStyle(SP_STYLE_ID, buildSpotlightStyles());
+    const styleName = ['pill', 'aurora', 'subtle'].includes(cfg.highlightStyle) ? cfg.highlightStyle : 'pill';
+    if (document.documentElement.getAttribute('data-agy-sp-style') !== styleName) {
+      document.documentElement.setAttribute('data-agy-sp-style', styleName);
+    }
+
+    const nowMs = Date.now();
+    const currentId = spGetCurrentConversationId();
+    const rows = findSidebarRows();
+    if (rows.length > 0) spSyncOpaqueSidebarBase(rows[0], false);
+
+    const resolvedById = new Map<string, SpotlightSession>();
+    const visibleIds = new Set<string>();
+    for (const row of rows) {
+      if (!cfg.enabled) { clearRow(row); continue; }
+      const id = getRowConversationId(row);
+      if (!id) continue;
+      visibleIds.add(id);
+      const isCurrentRow = Boolean((currentId && id === currentId) || row.classList?.contains('bg-sidebar-secondary'));
+      if (isCurrentRow) {
+        if (row.getAttribute('data-agy-sp-current') !== 'true') row.setAttribute('data-agy-sp-current', 'true');
+      } else {
+        row.removeAttribute('data-agy-sp-current');
+      }
+      const indicator = findNativeActivityIndicator(row);
+      const session = resolveRowSession(row, id, nowMs, indicator, cfg);
+      resolvedById.set(id, session);
+      const isHighlighted = ['running', 'waiting', 'cancelling', 'completed'].includes(session.status);
+      if (isHighlighted) {
+        if (row.getAttribute('data-agy-sp-running') !== 'true') row.setAttribute('data-agy-sp-running', 'true');
+        if (row.getAttribute('data-agy-sp-status') !== session.status) row.setAttribute('data-agy-sp-status', session.status);
+      } else {
+        row.removeAttribute('data-agy-sp-running');
+        row.removeAttribute('data-agy-sp-status');
+      }
+      upsertInlineTimer(row, session, nowMs, indicator?.el || null, cfg);
+    }
+
+    syncDock(resolvedById, nowMs, cfg);
+    pruneMaps(nowMs, visibleIds);
+
+    if (spRt.hoveredRow && spRt.hoveredRow.isConnected && spRt.hoveredSessionId) renderHoverCard(spRt.hoveredRow, spRt.hoveredSessionId);
+    else if (spRt.hoveredRow && !spRt.hoveredRow.isConnected) hideHoverCard();
+  };
+
+  const scheduleSync = (): void => {
+    if (spRt.syncScheduled || spRt.destroyed) return;
+    spRt.syncScheduled = true;
+    requestAnimationFrame(() => { spRt.syncScheduled = false; syncAll(); });
+  };
+  spRt.scheduleSync = scheduleSync;
+
+  const onPointerOver = (event: PointerEvent): void => {
+    const cfg = spGetCfg();
+    if (!cfg.enabled || !cfg.showHoverCard) return;
+    const target = event.target instanceof Element ? event.target : null;
+    const row = target?.closest?.('.agy-sidebar-row, [data-agy-spotlight-row], .agy-sp-dock-item');
+    if (!row || row.closest?.('.agy-sp-dock-popover')) {
+      if (spRt.hoveredRow) hideHoverCard();
+      return;
+    }
+    if (spIsInteractiveEl(target, row)) {
+      if (spRt.hoveredRow) hideHoverCard();
+      return;
+    }
+    const id = getRowConversationId(row);
+    if (!id) return;
+    if (row === spRt.hoveredRow && id === spRt.hoveredSessionId) return;
+
+    if (spRt.hoverOpenTimer) clearTimeout(spRt.hoverOpenTimer);
+    spRt.hoveredRow = row;
+    spRt.hoveredSessionId = id;
+    const cachedSession = spRt.sessionMap.get(id);
+    if (cachedSession?.telemetry?.source !== 'sqlite') requestPriorityTelemetry(id);
+    startTipSuppression(row, cachedSession?.title || '');
+    spRt.hoverOpenTimer = setTimeout(() => {
+      spRt.hoverOpenTimer = null;
+      if (spRt.hoveredRow === row && row.isConnected) renderHoverCard(row, id);
+    }, 140);
+  };
+
+  const onPointerOut = (event: PointerEvent): void => {
+    if (!spRt.hoveredRow) return;
+    const related = event.relatedTarget instanceof Element ? event.relatedTarget : null;
+    if (related && spRt.hoveredRow.contains(related) && !spIsInteractiveEl(related, spRt.hoveredRow)) return;
+    const nextRow = related?.closest?.('.agy-sidebar-row, [data-agy-spotlight-row], .agy-sp-dock-item');
+    if (nextRow && nextRow === spRt.hoveredRow && !spIsInteractiveEl(related, spRt.hoveredRow)) return;
+    hideHoverCard();
+  };
+
+  const onRowClick = (event: MouseEvent): void => {
+    const target = event.target instanceof Element ? event.target : null;
+    const row = target?.closest?.('.agy-sidebar-row, [data-agy-spotlight-row]');
+    if (!row || spIsInteractiveEl(target, row)) return;
+    const id = getRowConversationId(row);
+    if (!id) return;
+    const nowMs = Date.now();
+    spRt.recentClickAckMs.set(id, nowMs);
+    if (spRt.completedSessions.has(id)) spAcknowledgeCompleted(id, nowMs);
+    scheduleSync();
+    setTimeout(scheduleSync, 90);
+  };
+
+  const onWindowFocus = (): void => { spSyncOpaqueSidebarBase(null, true); scheduleSync(); };
+  const onColorSchemeChange = (): void => { spSyncOpaqueSidebarBase(null, true); scheduleSync(); };
+  const onScrollOrBlur = (): void => { if (spRt.hoveredRow) hideHoverCard(); hideDockPopover(true); };
+  const onKeyDown = (event: KeyboardEvent): void => { if (event?.key === 'Escape') { if (spRt.hoveredRow) hideHoverCard(); hideDockPopover(true); } };
+
+  const ingestState = (state: KeelClientState): void => {
+    const list = state?.spotlight?.sessions;
+    if (!Array.isArray(list)) return;
+    spRt.sessionMap.clear();
+    for (const item of list) {
+      const s = item as unknown as SpotlightSession;
+      if (s?.id) spRt.sessionMap.set(s.id, s);
+    }
+  };
+
+  api.registerSlice('spotlight', {
+    init(_api, _boot, state) {
+      spRt.destroyed = false;
+      spLoadPersistedCompleted();
+      try { spRt.dockCollapsed = localStorage.getItem(SP_DOCK_COLLAPSED_KEY) === 'true'; } catch {}
+      ingestState(state);
+
+      document.addEventListener('pointerover', onPointerOver, true);
+      document.addEventListener('pointerout', onPointerOut, true);
+      document.addEventListener('pointerdown', onScrollOrBlur, true);
+      document.addEventListener('click', onRowClick, true);
+      document.addEventListener('keydown', onKeyDown, true);
+      window.addEventListener('scroll', onScrollOrBlur, true);
+      window.addEventListener('blur', onScrollOrBlur);
+      window.addEventListener('focus', onWindowFocus);
+      window.addEventListener('popstate', onWindowFocus);
+      try {
+        colorSchemeMql = window.matchMedia?.('(prefers-color-scheme: dark)') || null;
+        colorSchemeMql?.addEventListener?.('change', onColorSchemeChange);
+      } catch {}
+
+      spRt.tickTimer = setInterval(() => {
+        if (spRt.destroyed || document.hidden) return;
+        const hasLive = spRt.lastDockItems.length > 0 || spRt.completedSessions.size > 0 || Boolean(spRt.hoveredRow);
+        if (!hasLive) {
+          spRt.idleTickCounter++;
+          if (spRt.idleTickCounter < 5) return;
+        }
+        spRt.idleTickCounter = 0;
+        syncAll();
+      }, 1000);
+
+      syncAll();
+    },
+    onState(state) { ingestState(state); scheduleSync(); },
+    onTick() { scheduleSync(); },
+    dispose() {
+      spRt.destroyed = true;
+      if (spRt.tickTimer) { clearInterval(spRt.tickTimer); spRt.tickTimer = null; }
+      if (spRt.hoverOpenTimer) { clearTimeout(spRt.hoverOpenTimer); spRt.hoverOpenTimer = null; }
+      document.removeEventListener('pointerover', onPointerOver, true);
+      document.removeEventListener('pointerout', onPointerOut, true);
+      document.removeEventListener('pointerdown', onScrollOrBlur, true);
+      document.removeEventListener('click', onRowClick, true);
+      document.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('scroll', onScrollOrBlur, true);
+      window.removeEventListener('blur', onScrollOrBlur);
+      window.removeEventListener('focus', onWindowFocus);
+      window.removeEventListener('popstate', onWindowFocus);
+      try { colorSchemeMql?.removeEventListener?.('change', onColorSchemeChange); } catch {}
+      colorSchemeMql = null;
+      hideHoverCard();
+      removeDock();
+      spRt.dockPopover?.remove();
+      spRt.hoverCard?.remove();
+      spRt.dockPopover = spRt.hoverCard = null;
+      spRt.colorProbeCtx = null;
+      document.documentElement.style.removeProperty('--agy-sp-opaque-base');
+      document.documentElement.removeAttribute('data-agy-sp-style');
+      for (const row of findSidebarRows()) clearRow(row);
+      api.injectStyle(SP_STYLE_ID, '');
+    }
+  });
+}

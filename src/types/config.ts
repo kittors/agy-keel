@@ -1,0 +1,130 @@
+export type SpotlightStyle = 'pill' | 'aurora' | 'subtle';
+export type KeelLanguage = 'auto' | 'zh-CN' | 'en-US';
+export type KeelCurrency = 'USD' | 'CNY';
+export type TokenUnit = 'compact' | 'zh';
+export type OverviewRange = '7d' | 'today' | '24h' | '30d' | 'all';
+export type IndicatorTone = 'semantic' | 'muted';
+export type BubblePreset = 'accent' | 'slate' | 'ocean' | 'sage' | 'sand' | 'custom';
+export type GoMemLimitOption = '2048MiB' | '2560MiB' | '3072MiB' | '4096MiB';
+export type GoGcOption = '35' | '50' | '75' | '100';
+export type MemoryPreset = 'balanced' | 'compact' | 'custom';
+
+export interface KeelModuleToggles {
+  memoryGuard: boolean;
+  spotlight: boolean;
+  telemetry: boolean;
+  composerIndicators: boolean;
+  workspaceUx: boolean;
+  i18n: boolean;
+}
+
+export interface MemoryGuardConfig {
+  preset: MemoryPreset;
+  gomemlimit: GoMemLimitOption;
+  gogc: GoGcOption;
+  lsMemWarnMb: number;
+  lsMemCritMb: number;
+  taskMemWarnMb: number;
+  taskMemCritMb: number;
+  lsFdsWarn: number;
+  lsFdsCrit: number;
+  closedSocketsWarn: number;
+  closedSocketsCrit: number;
+  dupDbWarn: number;
+  rpcListConvRpmWarn: number;
+  rendererMemWarnMb: number;
+  sidecarMemWarnMb: number;
+  swapUsedWarnMb: number;
+  brainIdleHours: number;
+  brainPngArchiveThreshold: number;
+  cliDbKeepNewest: number;
+  cliDbMinAgeHours: number;
+  spillsMaxAgeHours: number;
+  orphanMinAgeSec: number;
+  sidecarPollIntervalSec: number;
+  notifyCooldownSec: number;
+  metricsRetentionDays: number;
+  autoArchiveIdleBrainPngs: boolean;
+  autoArchiveStaleCliDbs: boolean;
+  autoCleanupOrphanSidecars: boolean;
+  autoCleanupOldSpills: boolean;
+  autoHealLauncherMemLimit: boolean;
+  enableNotifications: boolean;
+}
+
+export interface SpotlightConfig {
+  highlightStyle: SpotlightStyle;
+  showActiveDock: boolean;
+  showDockPopover: boolean;
+  showHoverCard: boolean;
+  showHoverDuration: boolean;
+  showElapsedClock: boolean;
+  showCompletedBadge: boolean;
+  syncNativeSidebar: boolean;
+}
+
+export interface ComposerConfig {
+  contextRing: boolean;
+  speedStats: boolean;
+  quotaRing: boolean;
+  indicatorTone: IndicatorTone;
+  compactIcons: boolean;
+  turnTiming: boolean;
+  subagentSummary: boolean;
+}
+
+export interface WorkspaceUxConfig {
+  compactLayout: boolean;
+  taskbarUnreadBadge: boolean;
+  keepTurnOutline: boolean;
+  keepOverviewOpen: boolean;
+  pinOverviewNarrow: boolean;
+  sidebarProjectLimit: number;
+  responseBranch: boolean;
+  messageEdit: boolean;
+  fileContextMenu: boolean;
+  folderDropProject: boolean;
+  pasteCollapse: boolean;
+  pasteCollapseThreshold: number;
+  sessionFullTextSearch: boolean;
+  customFont: string;
+  customFontWeight: number;
+  userBubbleTint: boolean;
+  userBubblePreset: BubblePreset;
+  userBubbleColor: string;
+  userBubbleStrength: number;
+  customCssEnabled: boolean;
+}
+
+export interface KeelConfig {
+  modules: KeelModuleToggles;
+  language: KeelLanguage;
+  currency: KeelCurrency;
+  tokenUnit: TokenUnit;
+  overviewRange: OverviewRange;
+  selfMemWarnMb: number;
+  macAutoCdpHint: boolean;
+  titlebarQuickToggle: boolean;
+  memory: MemoryGuardConfig;
+  spotlight: SpotlightConfig;
+  composer: ComposerConfig;
+  ux: WorkspaceUxConfig;
+}
+
+export interface ConfigExportBundle {
+  format: string;
+  schemaVersion: number;
+  pluginVersion: string;
+  exportedAt: string;
+  config: KeelConfig;
+}
+
+export interface ConfigStore {
+  configPath: string;
+  get(): KeelConfig;
+  load(): KeelConfig;
+  save(nextConfig: unknown): KeelConfig;
+  update(patch: Record<string, unknown>): KeelConfig;
+  reset(): KeelConfig;
+  onChange(fn: (cfg: KeelConfig) => void): () => void;
+}

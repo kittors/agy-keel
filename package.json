@@ -1,19 +1,20 @@
 {
   "name": "agy-keel",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "Featherweight microkernel plugin for Antigravity 2.0 combining memory leak protection, live session spotlight, incremental SQLite telemetry, and native workspace enhancements.",
   "license": "MIT",
   "engines": {
-    "node": ">=22.5.0"
+    "node": ">=22.18.0"
   },
   "scripts": {
-    "start": "node sidecars/keel/main.mjs",
-    "test": "node --test test/*.test.mjs",
-    "verify": "node scripts/verify-release.mjs",
-    "pack:plugin": "node scripts/pack-plugin.mjs",
-    "preview": "node scripts/dev-preview.mjs"
+    "start": "node sidecars/keel/main.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.ts",
+    "verify": "node scripts/verify-release.ts",
+    "pack:plugin": "node scripts/pack-plugin.ts",
+    "preview": "node scripts/dev-preview.ts"
   },
   "repository": {
     "type": "git",
@@ -27,5 +28,9 @@
     "telemetry",
     "microkernel",
     "macos"
-  ]
+  ],
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
+  }
 }

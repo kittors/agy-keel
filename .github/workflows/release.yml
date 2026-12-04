@@ -32,6 +32,10 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
+
+      - name: Install devDependencies
+        run: npm ci
 
       - name: Resolve target version & sync manifests on manual dispatch
         id: meta
@@ -80,6 +84,7 @@ jobs:
 
       - name: Run full verification & test gates
         run: |
+          npm run typecheck
           npm run verify
           npm test
 
@@ -109,7 +114,7 @@ jobs:
               `tar -xzf agy-keel.tar.gz && cd "agy-keel-${tag}" && sh ./install.sh`,
               "```",
               "",
-              "> Verify integrity with `sha256sum -c SHA256SUMS.txt`. Requires Antigravity 2.0 and Node.js >= 22.5.0 (zero third-party runtime dependencies).",
+              "> Verify integrity with `sha256sum -c SHA256SUMS.txt`. Requires Antigravity 2.0 and Node.js >= 22.18.0 (100% pure TypeScript, zero third-party runtime dependencies).",
               ""
             ].join("\n");
             fs.writeFileSync("/tmp/release-header.md", body);

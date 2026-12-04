@@ -1,0 +1,198 @@
+import { statSync } from 'node:fs';
+import { join } from 'node:path';
+import {
+  createTranscriptState,
+  feedChunk,
+  readFileSliceUtf8,
+  type TranscriptState
+} from './transcript-parser.ts';
+
+export const VALID_CONV_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{3,127}$/;
+const BG_TASK_ACTIVE_WINDOW_MS = 2 * 60 * 60 * 1000;
+const STALE_RUNNING_FALLBACK_MS = 25 * 60 * 1000;
+const SUBAGENT_NO_LOG_GRACE_MS = 15_000;
+export const COMPLETED_RETENTION_MS = 15 * 60 * 1000;
+
+function getTaskLogMtimeMs(appDataDir: string, conversationId: string, taskId: string): number | null {
+  if (!appDataDir || !conversationId || !taskId) return null;
+  const suffix = String(taskId).split('/').pop();
+  if (!suffix || !/^[a-zA-Z0-9_-]+$/.test(suffix)) return null;
+  const logPath = join(appDataDir, 'brain', conversationId, '.system_generated', 'tasks', `${suffix}.log`);
+  try { return statSync(logPath).mtimeMs; }
+  catch { return null; }
+}
+
+function inspectSubagentTranscript(appDataDir: string, subId: string): { exists: boolean; mtimeMs: number | null; finished: boolean } {
+  if (!appDataDir || !subId || !VALID_CONV_ID_RE.test(subId)) {
+    return { exists: false, mtimeMs: null, finished: false };
+  }
+  const tPath = join(appDataDir, 'brain', subId, '.system_generated', 'logs', 'transcript.jsonl');
+  try {
+    const st = statSync(tPath);
+    let finished = false;
+    if (st.size > 0) {
+      const readLen = Math.min(st.size, 4096);
+      const tail = readFileSliceUtf8(tPath, st.size - readLen, readLen);
+      const lines = tail.split('\n').map(l => l.trim()).filter(Boolean);
+      for (let i = lines.length - 1; i >= 0; i--) {
+        try {
+          const step = JSON.parse(lines[i]) as { type?: string; status?: string; tool_calls?: unknown[] };
+          if (step?.type === 'PLANNER_RESPONSE' && step.status === 'DONE' && (!Array.isArray(step.tool_calls) || step.tool_calls.length === 0)) {
+            finished = true;
+          }
+          break;
+        } catch {}
+      }
+    }
+    return { exists: true, mtimeMs: st.mtimeMs, finished };
+  } catch {
+    return { exists: false, mtimeMs: null, finished: false };
+  }
+}
+
+export interface FinalizeTranscriptOptions {
+  fileMtimeMs?: number | null;
+  nowMs?: number;
+  waitingStep?: { startedAtMs?: number | null } | null;
+  appDataDir?: string;
+  conversationId?: string;
+  apiMap?: Map<string, { state?: { runState?: string } }> | null;
+  lang?: string;
+}
+
+export function finalizeTranscriptState(
+  state: TranscriptState,
+  {
+    fileMtimeMs = null,
+    nowMs = Date.now(),
+    waitingStep = null,
+    appDataDir = '',
+    conversationId = '',
+    apiMap = null,
+    lang = 'zh-CN'
+  }: FinalizeTranscriptOptions = {}
+) {
+  const turn = state.currentTurn;
+  let activeBgTaskCount = 0;
+  let latestBgActivityMs = 0;
+  for (const [taskId, meta] of state.activeBgTasks.entries()) {
+    const logMtime = getTaskLogMtimeMs(appDataDir, conversationId, taskId);
+    const refMs = Math.max(Number(logMtime) || 0, Number(meta?.lastHeartbeatMs) || 0, Number(meta?.startedAtMs) || 0);
+    if (refMs > 0 && nowMs - refMs <= BG_TASK_ACTIVE_WINDOW_MS) {
+      activeBgTaskCount++;
+      if (refMs > latestBgActivityMs) latestBgActivityMs = refMs;
+    }
+  }
+
+  let activeSubagentCount = 0;
+  for (const [subId, meta] of state.activeSubagents.entries()) {
+    const startedMs = Number(meta?.startedAtMs) || 0;
+    const subApiState = apiMap?.get?.(subId)?.state?.runState || '';
+    if (subApiState === 'RUN_STATE_IDLE') continue;
+    if (appDataDir) {
+      const info = inspectSubagentTranscript(appDataDir, subId);
+      if (!info.exists) {
+        if (startedMs > 0 && nowMs - startedMs > SUBAGENT_NO_LOG_GRACE_MS) continue;
+      } else {
+        if (info.finished) continue;
+        if (info.mtimeMs !== null && nowMs - info.mtimeMs > STALE_RUNNING_FALLBACK_MS) continue;
+        const refMs = Math.max(Number(info.mtimeMs) || 0, startedMs);
+        if (refMs > 0 && nowMs - refMs <= BG_TASK_ACTIVE_WINDOW_MS) {
+          activeSubagentCount++;
+          if (refMs > latestBgActivityMs) latestBgActivityMs = refMs;
+        }
+        continue;
+      }
+    }
+    if (startedMs > 0 && nowMs - startedMs <= BG_TASK_ACTIVE_WINDOW_MS) {
+      activeSubagentCount++;
+      if (startedMs > latestBgActivityMs) latestBgActivityMs = startedMs;
+    }
+  }
+
+  const effectiveUpdatedAtMs = Math.max(
+    Number(fileMtimeMs) || 0,
+    Number(turn?.completedAtMs) || 0,
+    Number(turn?.lastActivityAtMs) || 0,
+    Number(state.lastEventMs) || 0,
+    latestBgActivityMs
+  ) || 0;
+
+  let pendingAskSinceMs: number | null = null;
+  if (turn && state.pendingAskSteps.size > 0) {
+    for (const meta of state.pendingAskSteps.values()) {
+      if (meta.turnNumber === turn.turnNumber && Number.isFinite(meta.startedAtMs)) {
+        if (pendingAskSinceMs === null || meta.startedAtMs < pendingAskSinceMs) pendingAskSinceMs = meta.startedAtMs;
+      }
+    }
+  }
+
+  const hasPendingAsk = pendingAskSinceMs !== null;
+  const hasWaitingStep = Boolean(waitingStep);
+  const hasBgWork = activeBgTaskCount > 0 || activeSubagentCount > 0;
+  const mainRunning = Boolean(turn?.status === 'running' && effectiveUpdatedAtMs > 0 && nowMs - effectiveUpdatedAtMs <= STALE_RUNNING_FALLBACK_MS);
+
+  let status: 'idle' | 'waiting' | 'running' | 'completed' = 'idle';
+  if (hasPendingAsk || hasWaitingStep) status = 'waiting';
+  else if (mainRunning || hasBgWork) status = 'running';
+  else if (turn?.status === 'complete' && turn.completedAtMs && nowMs - turn.completedAtMs <= COMPLETED_RETENTION_MS) {
+    status = 'completed';
+  }
+
+  const waitingSinceMs = waitingStep?.startedAtMs ?? pendingAskSinceMs ?? null;
+  let elapsedMs = 0;
+  if (turn && turn.startedAtMs) {
+    if (status === 'waiting' && waitingSinceMs) elapsedMs = Math.max(0, waitingSinceMs - turn.startedAtMs - turn.waitingPausedMs);
+    else if (status === 'running') elapsedMs = Math.max(0, nowMs - turn.startedAtMs - turn.waitingPausedMs);
+    else if (turn.completedAtMs) elapsedMs = Math.max(0, turn.completedAtMs - turn.startedAtMs - turn.waitingPausedMs);
+  }
+
+  const isEn = lang === 'en-US' || lang === 'en';
+  let stage = turn?.lastStage || '';
+  if (status === 'waiting') {
+    stage = isEn ? 'Waiting for confirmation' : '等待操作确认';
+  } else if (!mainRunning && activeBgTaskCount > 0) {
+    let firstDesc = '';
+    for (const meta of state.activeBgTasks.values()) {
+      if (meta?.desc) { firstDesc = meta.desc; break; }
+    }
+    stage = firstDesc
+      ? (isEn ? `Running command: ${firstDesc}` : `运行命令：${firstDesc}`)
+      : (isEn ? `Running command (${activeBgTaskCount})` : `运行后台命令 (${activeBgTaskCount})`);
+  } else if (!mainRunning && activeSubagentCount > 0) {
+    stage = isEn ? `Subagent (${activeSubagentCount})` : `等待子代理 (${activeSubagentCount})`;
+  }
+
+  return {
+    status,
+    inferredRunning: mainRunning || hasBgWork || hasPendingAsk,
+    title: state.firstPromptTitle || turn?.promptTitle || '',
+    turnCount: state.turnCount,
+    model: state.lastModel || turn?.model || '',
+    stage,
+    assistantPreview: turn?.assistantPreview || '',
+    elapsedSec: Math.floor(elapsedMs / 1000),
+    elapsedMs,
+    lastTurnStartedAtMs: turn?.startedAtMs ?? null,
+    lastTurnCompletedAtMs: hasBgWork || hasPendingAsk ? null : (turn?.completedAtMs ?? null),
+    waitingPausedMs: turn?.waitingPausedMs || 0,
+    pendingAskSinceMs,
+    backgroundTasks: activeBgTaskCount,
+    subagents: activeSubagentCount,
+    waitingForInput: status === 'waiting',
+    lastActivityAtMs: effectiveUpdatedAtMs,
+    fallbackTokens: {
+      model: state.lastModel || '',
+      inputTokens: state.inputTokens,
+      cacheReadTokens: state.cacheReadTokens,
+      outputTokens: state.outputTokens,
+      requestCount: state.requestCount
+    }
+  };
+}
+
+export function parseTranscriptText(text: string, opts: FinalizeTranscriptOptions = {}) {
+  const state = createTranscriptState();
+  feedChunk(state, String(text || ''), { fallbackMs: opts.fileMtimeMs ?? opts.nowMs ?? Date.now(), lang: opts.lang || 'zh-CN', flush: true });
+  return finalizeTranscriptState(state, opts);
+}

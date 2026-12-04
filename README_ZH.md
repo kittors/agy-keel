@@ -15,8 +15,9 @@
 <p align="center">
   <a href="https://github.com/kittors/agy-keel/actions/workflows/ci.yml"><img src="https://github.com/kittors/agy-keel/actions/workflows/ci.yml/badge.svg" alt="CI 状态" /></a>
   <a href="https://github.com/kittors/agy-keel/releases"><img src="https://img.shields.io/github/v/release/kittors/agy-keel?display_name=tag&color=2f75c3" alt="最新版本" /></a>
-  <img src="https://img.shields.io/badge/零第三方依赖-0-2f75c3.svg" alt="零第三方依赖" />
-  <img src="https://img.shields.io/badge/node-%3E%3D22.5-2f75c3.svg" alt="Node.js >= 22.5" />
+  <img src="https://img.shields.io/badge/纯%20TypeScript-100%25-2f75c3.svg" alt="100% 纯 TypeScript" />
+  <img src="https://img.shields.io/badge/零运行时依赖-0-2f75c3.svg" alt="零运行时依赖" />
+  <img src="https://img.shields.io/badge/node-%3E%3D22.18-2f75c3.svg" alt="Node.js >= 22.18" />
   <img src="https://img.shields.io/badge/注入微壳-%3C25KB-047857.svg" alt="核心微壳小于 25KB" />
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-3f3f46.svg" alt="MIT 开源协议" /></a>
 </p>
@@ -47,7 +48,7 @@
 在 **进程** 页提供 **`系统进程` | `会话服务` | `端口服务`** 三档视角切换：
 - **`项目 -> 会话 -> 服务分类 -> 具体服务` 四级智能聚合**：同一项目下的多个会话自动归入一级项目分区；单个会话内的多个运行中服务自动归类为 5 大实用角色（`开发与接口服务`、`数据与容器服务`、`编译与测试任务`、`AI 模型与浏览器`、`后台与终端任务`）；单分类单服务时自动不套冗余分类头，保持画面极简。
 - **捕获脱离进程树的本地项目服务**：除 Antigravity 会话进程树子进程外，同步识别通过 `IsDaemon` / `nohup` 托管到 `ppid=1`、运行在已知项目工作区内的本地开发/监听服务，同时严格过滤 `/System/`、`/Applications/` 桌面软件、Antigravity 核心引擎与插件 Sidecar。
-- **一键预览与四档安全停止**：内置 22 种官方语言/运行时 SVG Logo，自动嗅探本地 HTTP/HTTPS 端口，支持一键在 Antigravity 内置浏览器打开预览、外部浏览器打开或复制地址；支持按**项目 / 会话 / 服务分类 / 单进程**四档两步确认安全停止（例如仅停止编译测试而不中断正在运行的 Web 服务）。
+- **一键预览与四阶段微交互安全停止**：内置 22 种官方语言/运行时 SVG Logo，自动嗅探本地 HTTP/HTTPS 端口，支持一键在 Antigravity 内置浏览器打开预览、外部浏览器打开或复制地址；支持按**项目 / 会话 / 服务分类 / 单进程**四档安全停止，具备完整四阶段微交互（一触微弹绯红 + 底部 3.2s 倒计时光条 + 目标范围红晕预览 + 点空白或 `Esc` 立即取消 + 旋转加载 + 绿勾平滑折叠淡出退场 + 页底毛玻璃 Toast 精确播报）。
 
 ### 2. 内存与文件句柄守护（Memory Guard）
 - **递归进程树归因**：精确区分核心引擎（`language_server`）、界面渲染窗口、图形渲染与主程序、插件后台服务以及会话子任务（对齐 macOS `phys_footprint` 真实物理内存）。
@@ -77,7 +78,7 @@
 
 ### 环境要求
 - **Antigravity 2.0**（推荐 macOS；核心验证与统计模块同时兼容 Linux）
-- **Node.js `>= 22.5.0`**（零第三方 npm 依赖，直接调用内置 `node:sqlite`）
+- **Node.js `>= 22.18.0`**（100% 纯 TypeScript 原生运行、零第三方运行时依赖、直接调用内置 `node:sqlite`）
 
 ### 第一步：安装插件
 
@@ -95,8 +96,8 @@ agy plugin install https://github.com/kittors/agy-keel
 sha256sum -c SHA256SUMS.txt
 
 # 解压并安装到 ~/.gemini/config/plugins/agy-keel
-tar -xzf agy-keel-v0.1.0.tar.gz
-cd agy-keel-v0.1.0
+tar -xzf agy-keel-v0.2.0.tar.gz
+cd agy-keel-v0.2.0
 sh ./install.sh
 ```
 
@@ -202,14 +203,15 @@ sh ./uninstall.sh --keep-config
 ## 本地开发、测试与 CI/CD 发版
 
 ```bash
-npm run verify      # 三清单版本号同步、全仓语法、核心微壳 <= 25 KB、单 Observer 与 Satin 门禁
-npm test            # 运行全部单元测试与端到端测试 (node --test)
+npm run typecheck   # 严格 TypeScript 类型检查 (tsc --noEmit)
+npm run verify      # 三清单版本号同步、100% 纯 TS（单文件 <= 400 行）、核心微壳 <= 25 KB、单 Observer 与 Satin 门禁
+npm test            # 运行全部单元测试与端到端测试 (node --test test/*.test.ts)
 npm run pack:plugin # 打包 .tar.gz、.zip 与 SHA256SUMS.txt 至 dist/
 npm run preview     # 启动本地预览服务 http://127.0.0.1:4192
 ```
 
 ### GitHub Actions 自动化 CI/CD
-- **持续集成（`.github/workflows/ci.yml`）**：每次推送到 `main` 或发起 Pull Request，自动在 **`ubuntu-latest` / `macos-latest` × Node `22` / `24`** 四组矩阵上运行 `npm run verify`、`npm test`、发版压缩包构建、`SHA256SUMS.txt` 校验、解包内容核验并上传构建产物。
+- **持续集成（`.github/workflows/ci.yml`）**：每次推送到 `main` 或发起 Pull Request，自动在 **`ubuntu-latest` / `macos-latest` × Node `22` / `24`** 四组矩阵上运行 `npm run typecheck`、`npm run verify`、`npm test`、发版压缩包构建、`SHA256SUMS.txt` 校验、解包内容核验并上传构建产物。
 - **自动发版（`.github/workflows/release.yml`）**：推送语义化标签 `v*`（或在 GitHub Actions 页面手动触发 `workflow_dispatch` 填入目标版本号）后，自动校验版本号一致、执行全套门禁与单测、打包 `agy-keel-v*.tar.gz` / `.zip` / `SHA256SUMS.txt` 并发布 GitHub Release。
 
 ## 开源协议

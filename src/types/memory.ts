@@ -1,0 +1,216 @@
+export type ServiceGroupKey = 'web' | 'data' | 'build' | 'ai' | 'bg';
+
+export interface ProcessInfo {
+  pid: number;
+  ppid: number;
+  rss_mb: number;
+  mem_mb: number;
+  cmprs_mb: number;
+  cpu_pct?: number;
+  etime?: string;
+  age_sec?: number;
+  args: string;
+}
+
+export interface ListeningPort {
+  host: string;
+  rawHost?: string;
+  port: number;
+  endpoint: string;
+  protocol: 'tcp' | 'http' | 'https';
+  url: string;
+}
+
+export interface ServiceGroupDef {
+  key: ServiceGroupKey;
+  label: string;
+  short_label: string;
+  order: number;
+}
+
+export interface SessionTaskItem {
+  pid: number;
+  ppid: number;
+  source: 'session-tree' | 'project-service';
+  name: string;
+  summary: string;
+  category: string;
+  service_group: ServiceGroupKey;
+  service_group_label: string;
+  service_group_short: string;
+  icon: string;
+  runtime: string;
+  runtime_label: string;
+  cmd: string;
+  cwd: string;
+  matched_workspace: string;
+  ports: ListeningPort[];
+  cpu_pct: number;
+  mem_mb: number;
+  cmprs_mb: number;
+  rss_mb: number;
+  etime: string;
+  age_sec: number;
+  stoppable: boolean;
+  conversation_id: string;
+  conversation_title: string;
+  conversation_status: string;
+  project_name: string;
+}
+
+export interface ServiceCategoryGroup {
+  key: ServiceGroupKey;
+  label: string;
+  short_label: string;
+  order: number;
+  count: number;
+  port_count: number;
+  total_mb: number;
+  items: SessionTaskItem[];
+}
+
+export interface SessionTaskGroup {
+  conversation_id: string;
+  title: string;
+  status: string;
+  project_name: string;
+  count: number;
+  port_count: number;
+  total_mb: number;
+  items: SessionTaskItem[];
+  categories: ServiceCategoryGroup[];
+}
+
+export interface ProjectTaskGroup {
+  key: string;
+  project_name: string;
+  is_project: boolean;
+  workspace_path: string;
+  active_sessions: number;
+  session_count: number;
+  count: number;
+  port_count: number;
+  stoppable_count: number;
+  total_mb: number;
+  sessions: SessionTaskGroup[];
+}
+
+export interface SessionTasksResult {
+  total_count: number;
+  count: number;
+  listening_count: number;
+  total_mb: number;
+  tree_total_mb: number;
+  max_mb: number;
+  items: SessionTaskItem[];
+  groups: SessionTaskGroup[];
+  project_groups: ProjectTaskGroup[];
+  project_service_pids: number[];
+  extra_helper_mb: number;
+}
+
+export interface ConversationSummaryRecord {
+  id: string;
+  title: string;
+  projectId: string;
+  projectName: string;
+  workspacePaths: string[];
+  parentId: string;
+  status: string;
+  updatedAtMs: number;
+}
+
+export interface ProjectWorkspaceEntry {
+  path: string;
+  pathLow: string;
+  projectName: string;
+  updatedAtMs: number;
+}
+
+export interface ProcDetailRecord {
+  cwd: string;
+  convId: string;
+}
+
+export interface SwapUsage {
+  total_mb: number;
+  used_mb: number;
+  free_mb: number;
+}
+
+export interface LsFdStats {
+  total_fds: number;
+  closed_sockets: number;
+  brain_fds: number;
+  conv_db_fds: number;
+  cli_conv_fds: number;
+  max_dup_db: number;
+  max_dup_db_name: string;
+}
+
+export interface SidecarProcessInfo {
+  pid: number;
+  ppid: number;
+  name: string;
+  label: string;
+  cwd: string;
+  ports: ListeningPort[];
+  cpu_pct: number;
+  mem_mb: number;
+  rss_mb: number;
+  cmprs_mb: number;
+  etime: string;
+  age_sec: number;
+  isSelf: boolean;
+  isOrphan: boolean;
+  restartable: boolean;
+}
+
+export interface HealthAlertDetail {
+  level: 'warn' | 'critical';
+  title: string;
+  detail: string;
+  actionLabel: string;
+  actionTarget: string;
+  actionType?: string;
+  actionPart?: string;
+  actionCat?: string;
+  actionPid?: number;
+}
+
+export interface MemorySnapshot {
+  timestamp: string;
+  ts: number;
+  ag_total_mb: number;
+  ag_core_mb: number;
+  self_mem_mb: number;
+  swap: SwapUsage;
+  language_server: (LsFdStats & {
+    pid: number;
+    etime: string;
+    age_sec: number;
+    mem_mb: number;
+    cmprs_mb: number;
+    rss_mb: number;
+    has_gomemlimit: boolean;
+    gomemlimit_value: string;
+  }) | null;
+  ag_main_mb: number;
+  gpu_mb: number;
+  renderers: { count: number; total_mb: number; max_mb: number };
+  sidecars: SidecarProcessInfo[];
+  mcps: Array<{ pid: number; ppid: number; mem_mb: number; rss_mb: number; etime: string; cmd: string }>;
+  session_tasks: Omit<SessionTasksResult, 'project_service_pids' | 'extra_helper_mb'>;
+  rpc_listconv_rpm: number;
+  active_conversations_15m: number;
+  hooks_health: { ok: boolean; issue: string; issues: string[] };
+  launcher_guard: Record<string, unknown>;
+  status: 'HEALTHY' | 'WARN' | 'CRITICAL';
+  warnings: string[];
+  criticals: string[];
+  alert_details: HealthAlertDetail[];
+  growth_mb_per_hour?: number;
+  renderer_pages?: Record<string, unknown>;
+  _rawProcs?: ProcessInfo[];
+  _projectServicePids?: number[];
+}

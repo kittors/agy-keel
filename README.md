@@ -15,8 +15,9 @@
 <p align="center">
   <a href="https://github.com/kittors/agy-keel/actions/workflows/ci.yml"><img src="https://github.com/kittors/agy-keel/actions/workflows/ci.yml/badge.svg" alt="CI Status" /></a>
   <a href="https://github.com/kittors/agy-keel/releases"><img src="https://img.shields.io/github/v/release/kittors/agy-keel?display_name=tag&color=2f75c3" alt="Latest Release" /></a>
-  <img src="https://img.shields.io/badge/dependencies-0-2f75c3.svg" alt="Zero Dependencies" />
-  <img src="https://img.shields.io/badge/node-%3E%3D22.5-2f75c3.svg" alt="Node.js >= 22.5" />
+  <img src="https://img.shields.io/badge/TypeScript-100%25-2f75c3.svg" alt="100% Pure TypeScript" />
+  <img src="https://img.shields.io/badge/runtime%20deps-0-2f75c3.svg" alt="Zero Runtime Dependencies" />
+  <img src="https://img.shields.io/badge/node-%3E%3D22.18-2f75c3.svg" alt="Node.js >= 22.18" />
   <img src="https://img.shields.io/badge/client%20shell-%3C25KB-047857.svg" alt="Client Shell Under 25KB" />
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-3f3f46.svg" alt="MIT License" /></a>
 </p>
@@ -47,7 +48,7 @@ Every feature module lives behind `LazyModuleRegistry`. Turning any module off i
 Switch between **`System Processes` | `Session Services` | `Port Services`** from the **Processes** tab:
 - **Project -> Session -> Category -> Service hierarchy**: Automatically aggregates multiple conversations belonging to the same project, and groups services within each conversation into 5 clear categories (`Dev & API Services`, `Data & Container Services`, `Build & Test Tasks`, `AI Models & Browsers`, `Background & Terminal Tasks`). Single-service sessions stay clean with no extra header wrapper.
 - **Detached project service discovery**: Detects both direct Antigravity child processes and detached local dev servers (`IsDaemon` / `nohup` under `ppid=1`) running inside known project workspaces, while strictly filtering out `/System/`, `/Applications/` desktop apps, Antigravity core, and plugin sidecars.
-- **One-click preview & safe stopping**: Recognizes 22 official runtime SVG logos, probes local HTTP/HTTPS endpoints for one-click built-in browser preview, external open, or copy, and provides two-step confirmation stopping at **project, session, category, or individual process** granularity.
+- **One-click preview & four-stage tactile stopping**: Recognizes 22 official runtime SVG logos, probes local HTTP/HTTPS endpoints for one-click built-in browser preview, external open, or copy, and provides tactile four-stage confirmation stopping at **project, session, category, or individual process** granularity (spring arm pop + 3.2s bottom countdown bar + scope highlight preview + `Esc`/outside-click cancel + loading spinner + smooth collapse exit + Satin frosted Toast).
 
 ### 2. Memory & File Descriptor Guard
 - **Process-tree attribution**: Separates Antigravity core engine (`language_server`), Renderer windows, GPU/Main process, plugin sidecars, and session child tasks aligned with macOS `phys_footprint`.
@@ -77,7 +78,7 @@ Switch between **`System Processes` | `Session Services` | `Port Services`** fro
 
 ### Prerequisites
 - **Antigravity 2.0** (macOS recommended; core verification & telemetry also run on Linux)
-- **Node.js `>= 22.5.0`** (zero third-party npm packages; uses built-in `node:sqlite`)
+- **Node.js `>= 22.18.0`** (100% pure TypeScript with native type stripping, zero third-party runtime dependencies, uses built-in `node:sqlite`)
 
 ### Step 1: Install the Plugin
 
@@ -95,8 +96,8 @@ Download the latest `agy-keel-v*.tar.gz` (or `.zip`) and `SHA256SUMS.txt` from t
 sha256sum -c SHA256SUMS.txt
 
 # Extract and install into ~/.gemini/config/plugins/agy-keel
-tar -xzf agy-keel-v0.1.0.tar.gz
-cd agy-keel-v0.1.0
+tar -xzf agy-keel-v0.2.0.tar.gz
+cd agy-keel-v0.2.0
 sh ./install.sh
 ```
 
@@ -202,14 +203,15 @@ Uninstalling never touches your Antigravity conversations, lossless archives (`~
 ## Development, Testing & CI/CD
 
 ```bash
-npm run verify      # Version sync, syntax check, shell <= 25 KB, single observer & Satin rules
-npm test            # Full unit & e2e test suite (node --test)
+npm run typecheck   # Strict TypeScript checking (tsc --noEmit)
+npm run verify      # Version sync, 100% pure TS (<=400 lines/file), shell <= 25 KB, single observer & Satin rules
+npm test            # Full unit & e2e test suite (node --test test/*.test.ts)
 npm run pack:plugin # Package .tar.gz, .zip, and SHA256SUMS.txt into dist/
 npm run preview     # Start local UI preview server on http://127.0.0.1:4192
 ```
 
 ### Automated GitHub Actions CI/CD
-- **CI (`.github/workflows/ci.yml`)**: Runs on every push to `main` and every pull request across a **4-job matrix (`ubuntu-latest` & `macos-latest` x Node `22` & `24`)**, executing `npm run verify`, `npm test`, release archive packaging, `SHA256SUMS.txt` integrity checks, and artifact upload.
+- **CI (`.github/workflows/ci.yml`)**: Runs on every push to `main` and every pull request across a **4-job matrix (`ubuntu-latest` & `macos-latest` x Node `22` & `24`)**, executing `npm run typecheck`, `npm run verify`, `npm test`, release archive packaging, `SHA256SUMS.txt` integrity checks, and artifact upload.
 - **Release (`.github/workflows/release.yml`)**: Triggered automatically when pushing a semantic tag `v*` (or manually via `workflow_dispatch` with a target version). It verifies manifest/tag consistency, runs all tests, builds `agy-keel-v*.tar.gz`, `agy-keel-v*.zip`, and `SHA256SUMS.txt`, and publishes a GitHub Release with installation instructions and generated release notes.
 
 ## License
