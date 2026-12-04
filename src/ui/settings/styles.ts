@@ -20,6 +20,41 @@ export function renderSettingsCss(embedded: boolean): string {
       .st-title { font: 600 19px/24px var(--sn-sans); letter-spacing: -.018em; color: var(--sn-label); margin: 0; }
       .st-ver-badge { padding: 2px 8px; border-radius: var(--sn-r-full); background: var(--sn-pill-bg); color: var(--sn-label3); font: 500 11px/16px var(--sn-sans); font-variant-numeric: tabular-nums; transition: background-color 140ms var(--sn-ease-out), color 140ms var(--sn-ease-out); }
       .st-ver-badge.has-update { background: var(--sn-accent-tint); color: var(--sn-accent); box-shadow: inset 0 0 0 1px var(--sn-accent-line); }
+      .st-gh-chip {
+        all: unset; box-sizing: border-box; cursor: pointer;
+        display: inline-flex; align-items: center; gap: 5px;
+        height: 22px; padding: 0 9px 0 7px; border-radius: var(--sn-r-full);
+        background: var(--sn-sunken); color: var(--sn-label);
+        box-shadow: inset 0 0 0 1px var(--sn-line-control);
+        font: 500 11.5px/1 var(--sn-mono); letter-spacing: -.01em;
+        transition: background-color 140ms var(--sn-ease-out), box-shadow 140ms var(--sn-ease-out), transform 100ms var(--sn-ease-out);
+      }
+      .st-gh-chip .st-gh-ic { width: 13px; height: 13px; flex: none; color: var(--sn-label); }
+      .st-gh-chip .sn-ic:last-child { width: 12px; height: 12px; color: var(--sn-label3); transition: transform 140ms var(--sn-ease-out), color 140ms var(--sn-ease-out); }
+      @media (hover: hover) {
+        .st-gh-chip:hover { background: var(--sn-fill-hover-solid); box-shadow: inset 0 0 0 1px var(--sn-accent-line); }
+        .st-gh-chip:hover .sn-ic:last-child { color: var(--sn-accent); transform: translate(1px, -1px); }
+      }
+      .st-gh-chip:active { transform: scale(.97); }
+      .st-repo-bar {
+        display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+        padding: 11px 13px; border-radius: 10px;
+        background: var(--sn-sunken); box-shadow: inset 0 0 0 1px var(--sn-line);
+      }
+      .st-repo-bar.is-standalone { background: transparent; box-shadow: none; padding: 11px 0; border-radius: 0; }
+      .st-repo-left { display: flex; align-items: center; gap: 11px; min-width: 0; flex: 1; }
+      .st-repo-mark {
+        width: 34px; height: 34px; border-radius: 9px; flex: none;
+        display: grid; place-items: center;
+        background: var(--sn-raised); color: var(--sn-label);
+        box-shadow: var(--sn-card-shadow);
+      }
+      .st-repo-mark .st-gh-ic { width: 19px; height: 19px; }
+      .st-repo-info { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+      .st-repo-name { font: 600 13px/18px var(--sn-sans); color: var(--sn-label); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+      .st-repo-url { font: 400 11.5px/16px var(--sn-mono); color: var(--sn-accent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .st-repo-acts { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+      .st-gh-btn-ic .st-gh-ic { width: 13px; height: 13px; flex: none; }
       .st-lead { font: 400 12px/18px var(--sn-sans); color: var(--sn-label3); }
 
       .st-scroll { height: 100%; overflow-y: auto; scrollbar-gutter: stable; padding: ${embedded ? '100px 28px 48px' : '96px 20px 44px'}; }
@@ -231,6 +266,8 @@ export function renderSettingsCss(embedded: boolean): string {
         .st-scroll { padding: 108px 14px 36px; }
         .st-preset-grid, .st-sp-preview { grid-template-columns: 1fr; }
         .st-row { flex-wrap: wrap; gap: 10px; }
+        .st-repo-bar { flex-direction: column; align-items: stretch; }
+        .st-repo-acts { justify-content: flex-end; }
         .st-log-row { grid-template-columns: 86px 48px minmax(0, 1fr); }
       }
     }

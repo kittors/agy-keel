@@ -94,6 +94,8 @@ export interface WorkspaceUxConfig {
   sshPasteParse: boolean;
   pasteCollapse: boolean;
   pasteCollapseThreshold: number;
+  fileLinkPaste: boolean;
+  fileLinkMaxMb: number;
   sessionFullTextSearch: boolean;
   thinkingTranslate: boolean;
   translateMode: TranslateMode;

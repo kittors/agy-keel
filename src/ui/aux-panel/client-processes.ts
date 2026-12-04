@@ -120,7 +120,7 @@ export function renderAuxClientProcessesScript(): string {
     '            hd.innerHTML =',
     '              \'<div class="keel-proj-left"><span class="keel-proj-ic">\' + iconHtml + \'</span><span class="keel-proj-name">\' + esc(pg.project_name) + "</span>" + liveHtml + dirBtnHtml + "</div>"',
     '              + \'<div class="keel-proj-right"><span class="keel-proj-meta">\' + esc(metaParts.join(" · ")) + \'</span><span class="keel-proj-stop-slot"></span><button type="button" class="sn-btn sn-ghost sn-sm sn-ibtn keel-proj-fold" aria-label="折叠或展开项目" aria-expanded="\' + String(!isProjCollapsed) + \'">\' + ICONS.chevronDown + "</button></div>";',
-    '            const projStopPids = []; pg.sessions.forEach(function (g) { (g.items || []).forEach(function (x) { if (x.stoppable !== false) projStopPids.push(x.pid); }); });',
+    '            const projStopSet = new Set(); pg.sessions.forEach(function (g) { (g.items || []).forEach(function (x) { if (x.stoppable === false) return; ((Array.isArray(x.worker_pids) && x.worker_pids.length) ? x.worker_pids : [x.pid]).forEach(function (pid) { projStopSet.add(pid); }); }); }); const projStopPids = Array.from(projStopSet);',
     '            const pStopSlot = hd.querySelector(".keel-proj-stop-slot");',
     '            if (pg.session_count > 1 && projStopPids.length > 1 && pStopSlot) {',
     '              pStopSlot.appendChild(createBatchStopBtn(projStopPids, "停止全部", "确认停止", "sn-ghost keel-proj-stop", sec, "项目「" + pg.project_name + "」"));',

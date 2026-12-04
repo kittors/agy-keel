@@ -1,15 +1,90 @@
 import type { KeelClientBoot } from '../types.d.ts';
 
-const api = window.__AGY_KEEL__;
+export interface ParsedFileRef {
+  path: string;
+  line: number | null;
+}
+
+const PROTOCOL_RE = /[a-zA-Z][a-zA-Z0-9+.-]*:\/\//;
+const KNOWN_ROOT_SEG_RE = /^(?:Users|Volumes|Applications|opt|var|tmp|etc|Library|private|home|root|srv|mnt|workspace|data|app|System|nix|usr)$/;
+const REAL_EXT_RE = /\.[a-zA-Z][a-zA-Z0-9]{0,11}$/;
+const IPV4_LIKE_RE = /^\d{1,3}(?:\.\d{1,3}){1,3}$/;
+
+export function normalizeRawPath(raw: string, opts: { allowBareDir?: boolean } = {}): ParsedFileRef | null {
+  let clean = String(raw || '').trim();
+  if (!clean) return null;
+  const fromFileUri = /^file:\/\//i.test(clean);
+  if (fromFileUri) {
+    try { clean = decodeURIComponent(clean.replace(/^file:\/\//i, '')); }
+    catch { clean = clean.replace(/^file:\/\//i, ''); }
+  } else if (PROTOCOL_RE.test(clean) || clean.startsWith('//')) {
+    return null;
+  }
+
+  let line: number | null = null;
+  const hashIdx = clean.indexOf('#');
+  if (hashIdx > 0) {
+    const m = /^L(\d+)/i.exec(clean.slice(hashIdx + 1));
+    if (m) line = Number(m[1]);
+    clean = clean.slice(0, hashIdx);
+  }
+  const colonMatch = /^((?:\/|~\/)[^\s"'`<>:]+):(\d+)(?::\d+)?$/.exec(clean);
+  if (colonMatch) {
+    clean = colonMatch[1];
+    line = Number(colonMatch[2]);
+  }
+  if (!/^(?:\/|~\/)[^\s"'`<>]+$/.test(clean) || clean.length < 3 || clean.includes('://')) return null;
+
+  const isHome = clean.startsWith('~/');
+  const segs = (isHome ? clean.slice(2) : clean.slice(1)).split('/').filter(Boolean);
+  if (segs.length === 0) return null;
+  const last = segs[segs.length - 1];
+  if (IPV4_LIKE_RE.test(segs[0]) || IPV4_LIKE_RE.test(last)) return null;
+
+  const allowBareDir = Boolean(opts.allowBareDir || fromFileUri);
+  if (!allowBareDir) {
+    const hasRealExt = REAL_EXT_RE.test(last);
+    if (!hasRealExt) {
+      if (!isHome && !(segs.length >= 2 && KNOWN_ROOT_SEG_RE.test(segs[0]))) return null;
+    } else if (!isHome && segs.length < 2) {
+      return null;
+    }
+  }
+  return { path: clean, line };
+}
+
+export function extractPathFromText(rawText: string): ParsedFileRef | null {
+  const trimmed = String(rawText || '').trim();
+  if (!trimmed || trimmed.length > 320) return null;
+  if (trimmed.split(/\r?\n/).length > 2) return null;
+  const stripped = trimmed.replace(/[a-zA-Z][a-zA-Z0-9+.-]*:\/\/\S+/g, ' ').trim();
+  if (!stripped) return null;
+  const m = /(?:^|[\s([{"'`,;])((?:\/|~\/)[a-zA-Z0-9._\-\/\u4e00-\u9fa5]+\.[a-zA-Z][a-zA-Z0-9]{0,11})(?::(\d+))?(?=$|[\s)\]}"'`,;])/.exec(stripped);
+  if (!m) return null;
+  const rest = stripped.replace(m[0], '').replace(/\s+/g, '');
+  if (rest.length > 48) return null;
+  const parsed = normalizeRawPath(m[2] ? `${m[1]}:${m[2]}` : m[1], { allowBareDir: false });
+  return parsed;
+}
+
+const api = typeof window !== 'undefined' ? window.__AGY_KEEL__ : undefined;
 if (api) {
   const STYLE_ID = 'agy-keel-file-menu-css';
   const MENU_ID = 'agy-keel-file-ctx-menu';
   const TOAST_ID = 'agy-keel-ux-toast';
 
   let ctxListener: ((e: MouseEvent) => void) | null = null;
-  let clickListener: ((e: MouseEvent) => void) | null = null;
+  let downListener: ((e: MouseEvent) => void) | null = null;
   let keyListener: ((e: KeyboardEvent) => void) | null = null;
+  let dismissListener: (() => void) | null = null;
   let toastTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const closeNativeHostMenu = (): void => {
+    try {
+      const native = (window as unknown as { electronNative?: { closeContextMenu?: () => unknown } }).electronNative;
+      native?.closeContextMenu?.();
+    } catch {}
+  };
 
   const showHint = (msg: string): void => {
     let el = document.getElementById(TOAST_ID);
@@ -27,84 +102,86 @@ if (api) {
 
   const hideMenu = (): void => { document.getElementById(MENU_ID)?.remove(); };
 
-  const normalizeRawPath = (raw: string): { path: string; line: number | null } | null => {
-    let clean = String(raw || '').trim();
-    if (!clean) return null;
-    if (clean.startsWith('file://')) {
-      try { clean = decodeURIComponent(clean.replace(/^file:\/\//, '')); } catch { clean = clean.replace(/^file:\/\//, ''); }
-    }
-    let line: number | null = null;
-    const hashIdx = clean.indexOf('#');
-    if (hashIdx > 0) {
-      const m = /^L(\d+)/i.exec(clean.slice(hashIdx + 1));
-      if (m) line = Number(m[1]);
-      clean = clean.slice(0, hashIdx);
-    }
-    const colonMatch = /^((?:\/|~\/)[^\s"'`<>:]+):(\d+)(?::\d+)?$/.exec(clean);
-    if (colonMatch) {
-      clean = colonMatch[1];
-      line = Number(colonMatch[2]);
-    }
-    if (!/^(?:\/|~\/)[^\s"'`<>]+$/.test(clean) || clean.length < 3) return null;
-    return { path: clean, line };
-  };
-
-  const extractPathFromFiber = (el: Element | null): string => {
-    if (!el) return '';
+  const extractPathFromFiber = (el: Element | null): ParsedFileRef | null => {
+    if (!el) return null;
     const fk = Object.keys(el).find(k => k.startsWith('__reactFiber$') || k.startsWith('__reactProps$'));
-    if (!fk) return '';
+    if (!fk) return null;
     let node = (el as unknown as Record<string, unknown>)[fk] as Record<string, unknown> | null;
-    for (let depth = 0; node && depth < 7; depth++) {
+    for (let depth = 0; node && depth < 6; depth++) {
       const props = (node.memoizedProps || node) as Record<string, unknown> | undefined;
       if (props && typeof props === 'object') {
-        const candidates = [
+        const strongCandidates = [
           props.filePath,
           props.fullPath,
           props.absPath,
+          (props.node as Record<string, unknown> | undefined)?.fullPath
+        ];
+        for (const c of strongCandidates) {
+          if (typeof c === 'string') {
+            const parsed = normalizeRawPath(c, { allowBareDir: true });
+            if (parsed) return parsed;
+          }
+        }
+        const weakCandidates = [
           props.path,
           props.uri,
           (props.node as Record<string, unknown> | undefined)?.path,
-          (props.node as Record<string, unknown> | undefined)?.fullPath,
           (props.node as Record<string, unknown> | undefined)?.uri,
           (props.item as Record<string, unknown> | undefined)?.path,
           (props.entry as Record<string, unknown> | undefined)?.path
         ];
-        for (const c of candidates) {
-          if (typeof c === 'string' && /^(?:file:\/\/|\/|~\/)/.test(c)) return c;
+        for (const c of weakCandidates) {
+          if (typeof c === 'string') {
+            const parsed = normalizeRawPath(c, { allowBareDir: false });
+            if (parsed) return parsed;
+          }
         }
       }
       node = (node.return as Record<string, unknown> | null) || null;
     }
-    return '';
+    return null;
   };
 
-  const extractFileRef = (target: EventTarget | null): { path: string; line: number | null } | null => {
+  const extractFileRef = (target: EventTarget | null): ParsedFileRef | null => {
     const el = target instanceof Element ? target : null;
     if (!el) return null;
-    const link = el.closest('a[href^="file://"]');
-    if (link) {
-      const parsed = normalizeRawPath(link.getAttribute('href') || '');
-      if (parsed) return parsed;
+    if (el.closest(`#${MENU_ID}, input, textarea, [contenteditable="true"], [role="menu"]`)) return null;
+
+    // 非 file:// 链接（如 http:// / https:// / mailto:）绝不误触发文件菜单
+    const anyLink = el.closest('a[href]');
+    if (anyLink) {
+      const href = String(anyLink.getAttribute('href') || '').trim();
+      if (/^file:\/\//i.test(href)) return normalizeRawPath(href, { allowBareDir: true });
+      return null;
     }
-    const treeNode = el.closest('[data-path], [data-file-path], [data-uri], [data-testid*="file-tree"], [role="treeitem"]');
+
+    const treeNode = el.closest('[data-file-path], [data-path], [data-uri], [data-testid*="file-tree"], [role="treeitem"]');
     if (treeNode) {
-      const attrPath = treeNode.getAttribute('data-file-path')
-        || treeNode.getAttribute('data-path')
-        || treeNode.getAttribute('data-uri')
-        || treeNode.getAttribute('title')
-        || extractPathFromFiber(treeNode);
-      const parsed = normalizeRawPath(attrPath || '');
-      if (parsed) return parsed;
+      const strongAttr = treeNode.getAttribute('data-file-path') || treeNode.getAttribute('data-uri');
+      if (strongAttr) {
+        const parsed = normalizeRawPath(strongAttr, { allowBareDir: true });
+        if (parsed) return parsed;
+      }
+      const weakAttr = treeNode.getAttribute('data-path') || treeNode.getAttribute('title');
+      if (weakAttr) {
+        const parsed = normalizeRawPath(weakAttr, { allowBareDir: false });
+        if (parsed) return parsed;
+      }
+      const fiberParsed = extractPathFromFiber(treeNode);
+      if (fiberParsed) return fiberParsed;
     }
-    const fiberPath = extractPathFromFiber(el);
-    if (fiberPath) {
-      const parsed = normalizeRawPath(fiberPath);
-      if (parsed) return parsed;
-    }
-    const text = (el.textContent || '').trim();
-    if (text.length <= 400) {
-      const m = /((?:\/|~\/)[a-zA-Z0-9._\-\/\u4e00-\u9fa5]+\.[a-zA-Z0-9]{1,12})(?::(\d+))?/.exec(text);
-      if (m) return { path: m[1], line: m[2] ? Number(m[2]) : null };
+
+    // 选中了一段正文想使用系统「复制」时，不抢占系统右键菜单
+    const selText = window.getSelection?.()?.toString?.().trim() || '';
+    if (selText.length > 0) return null;
+
+    const fiberParsed = extractPathFromFiber(el);
+    if (fiberParsed) return fiberParsed;
+
+    // 仅在行内代码 / 短标签元素上识别文本路径，避免整段正文误触发
+    const inlineHost = el.closest('code, span, [data-file-link]');
+    if (inlineHost && !inlineHost.closest('pre')) {
+      return extractPathFromText(inlineHost.textContent || '');
     }
     return null;
   };
@@ -140,9 +217,10 @@ if (api) {
   };
 
   const buildCss = (): string => `
-    #${MENU_ID}{position:fixed;z-index:10020;min-width:196px;border-radius:10px;padding:5px;border:1px solid var(--border,rgba(128,128,128,.22));background:var(--popover,var(--background,#fff));color:var(--foreground,#0a0a0c);box-shadow:0 12px 32px rgba(0,0,0,.18);font-size:12px;backdrop-filter:blur(12px);}
-    #${MENU_ID} .keel-fm-path{padding:4px 9px 6px;font-size:11px;color:var(--muted-foreground,#64748b);max-width:250px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-bottom:1px solid var(--border,rgba(128,128,128,.14));margin-bottom:4px;}
+    #${MENU_ID}{position:fixed;z-index:10020;min-width:206px;max-width:280px;border-radius:10px;padding:5px;border:1px solid var(--border,rgba(128,128,128,.22));background:var(--popover,var(--background,#fff));color:var(--foreground,#0a0a0c);box-shadow:0 12px 32px rgba(0,0,0,.22);font-size:12px;backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);}
+    #${MENU_ID} .keel-fm-path{padding:4px 9px 6px;font-size:11px;color:var(--muted-foreground,#64748b);max-width:260px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-bottom:1px solid var(--border,rgba(128,128,128,.14));margin-bottom:4px;}
     #${MENU_ID} .keel-fm-sep{height:1px;background:var(--border,rgba(128,128,128,.14));margin:4px 6px;}
+    #${MENU_ID} .keel-fm-tip{padding:4px 9px 2px;font-size:10.5px;color:var(--muted-foreground,#64748b);opacity:.78;}
     #${MENU_ID} button{display:flex;width:100%;align-items:center;justify-content:space-between;gap:10px;padding:6px 9px;border:0;border-radius:6px;background:transparent;color:inherit;cursor:pointer;text-align:left;font-size:12px;transition:background-color 110ms ease-out;}
     #${MENU_ID} button:hover{background:var(--secondary,rgba(128,128,128,.14));}
     #${TOAST_ID}{position:fixed;left:50%;bottom:24px;transform:translate(-50%,8px);opacity:0;pointer-events:none;z-index:10030;padding:7px 14px;border-radius:999px;background:var(--foreground,#111827);color:var(--background,#fff);font-size:12px;font-weight:500;box-shadow:0 8px 24px rgba(0,0,0,.22);transition:opacity 150ms ease-out,transform 150ms ease-out;}
@@ -151,9 +229,15 @@ if (api) {
 
   const unbind = (): void => {
     hideMenu();
-    if (ctxListener) { document.removeEventListener('contextmenu', ctxListener, true); ctxListener = null; }
-    if (clickListener) { document.removeEventListener('click', clickListener, true); clickListener = null; }
-    if (keyListener) { document.removeEventListener('keydown', keyListener, true); keyListener = null; }
+    if (ctxListener) { window.removeEventListener('contextmenu', ctxListener, true); ctxListener = null; }
+    if (downListener) { window.removeEventListener('mousedown', downListener, true); downListener = null; }
+    if (keyListener) { window.removeEventListener('keydown', keyListener, true); keyListener = null; }
+    if (dismissListener) {
+      window.removeEventListener('blur', dismissListener);
+      window.removeEventListener('resize', dismissListener);
+      document.removeEventListener('scroll', dismissListener, true);
+      dismissListener = null;
+    }
   };
 
   const bind = (boot: KeelClientBoot | null): void => {
@@ -162,17 +246,34 @@ if (api) {
     api.injectStyle(STYLE_ID, buildCss());
 
     ctxListener = e => {
+      const targetEl = e.target instanceof Element ? e.target : null;
+      if (targetEl?.closest(`#${MENU_ID}`)) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        hideMenu();
+        return;
+      }
+      // 每次右键第一时间清除残留菜单，绝不与即将弹出的系统菜单重叠
+      hideMenu();
+      if (e.shiftKey || e.altKey) return;
+
       const ref = extractFileRef(e.target);
       if (!ref) return;
+
+      // 彻底阻断传播到 Antigravity 宿主 contextmenu 处理器，并关闭可能已存在的原生菜单
       e.preventDefault();
-      hideMenu();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      closeNativeHostMenu();
+
       const baseName = ref.path.split('/').pop() || ref.path;
       const pathWithLine = ref.line ? `${ref.path}:${ref.line}` : ref.path;
       const menu = document.createElement('div');
       menu.id = MENU_ID;
       menu.setAttribute('data-agy-ext-root', api.EXT_ROOT);
-      menu.style.left = `${Math.min(window.innerWidth - 224, Math.max(8, e.clientX))}px`;
-      menu.style.top = `${Math.min(window.innerHeight - 280, Math.max(8, e.clientY))}px`;
+      menu.style.left = '0px';
+      menu.style.top = '0px';
 
       const items: Array<{ sep?: boolean; act?: string; label?: string; hint?: string }> = [
         { act: 'open:code', label: '在 VS Code 中打开', hint: ref.line ? `:${ref.line}` : '' },
@@ -189,7 +290,8 @@ if (api) {
         + items.map(it => it.sep
           ? '<div class="keel-fm-sep"></div>'
           : `<button type="button" data-act="${it.act}"><span>${it.label}</span>${it.hint ? `<span style="opacity:.55;font-size:11px;">${it.hint}</span>` : ''}</button>`
-        ).join('');
+        ).join('')
+        + '<div class="keel-fm-sep"></div><div class="keel-fm-tip">按住 Shift 右键可唤出系统菜单</div>';
 
       menu.querySelectorAll<HTMLButtonElement>('button[data-act]').forEach(btn => {
         btn.addEventListener('click', () => {
@@ -214,15 +316,28 @@ if (api) {
           }
         });
       });
+
       document.body.appendChild(menu);
+      const mw = menu.offsetWidth || 224;
+      const mh = menu.offsetHeight || 290;
+      const left = Math.max(8, Math.min(window.innerWidth - mw - 8, e.clientX));
+      const top = Math.max(8, Math.min(window.innerHeight - mh - 8, e.clientY));
+      menu.style.left = `${Math.round(left)}px`;
+      menu.style.top = `${Math.round(top)}px`;
     };
-    clickListener = e => {
+
+    downListener = e => {
       if (!(e.target instanceof Element) || !e.target.closest(`#${MENU_ID}`)) hideMenu();
     };
     keyListener = e => { if (e.key === 'Escape') hideMenu(); };
-    document.addEventListener('contextmenu', ctxListener, true);
-    document.addEventListener('click', clickListener, true);
-    document.addEventListener('keydown', keyListener, true);
+    dismissListener = () => { hideMenu(); };
+
+    window.addEventListener('contextmenu', ctxListener, true);
+    window.addEventListener('mousedown', downListener, true);
+    window.addEventListener('keydown', keyListener, true);
+    window.addEventListener('blur', dismissListener);
+    window.addEventListener('resize', dismissListener);
+    document.addEventListener('scroll', dismissListener, true);
   };
 
   api.registerSlice('ux-file-menu', {

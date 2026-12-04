@@ -231,7 +231,7 @@ export function buildClientInjectionBundle({
   if (config?.modules?.workspaceUx) {
     activeSlices.push('ux');
     if (config?.ux?.fileContextMenu !== false) activeSlices.push('ux-file-menu');
-    if (config?.ux?.sshPasteParse !== false || config?.ux?.pasteCollapse) activeSlices.push('ux-input');
+    if (config?.ux?.sshPasteParse !== false || config?.ux?.pasteCollapse || config?.ux?.fileLinkPaste) activeSlices.push('ux-input');
     if (config?.ux?.folderDropProject !== false) activeSlices.push('ux-folder-drop');
     if (config?.ux?.responseBranch !== false || config?.ux?.messageEdit !== false) activeSlices.push('ux-session-actions');
     if (config?.ux?.autoApprovePermission) activeSlices.push('ux-auto-approve');

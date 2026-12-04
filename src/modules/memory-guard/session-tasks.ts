@@ -199,10 +199,99 @@ export function extractSessionTasks(
         ...conv,
         project_name: resolvedProjectName
       };
-    })
-    .sort((a, b) => (b.ports.length - a.ports.length) || (b.mem_mb - a.mem_mb));
+    });
 
-  const limitedItems = items.slice(0, 36);
+  // 聚合同一父进程树下的同质无端口并发 Worker（如 Vitest/Jest/构建 worker 池），避免重复卡片刷屏
+  const byPid = new Map<number, SessionTaskItem>();
+  for (const it of items) {
+    if (!byPid.has(it.pid)) byPid.set(it.pid, it);
+  }
+  const uniqueItems = [...byPid.values()];
+  const normalizeWorkerCmd = (raw: string): string => String(raw || '')
+    .trim()
+    .replace(/(--?(?:worker|shard|thread|child|process|rank|index|id)[=\s]+)\d+/gi, '$1#')
+    .replace(/\s+/g, ' ');
+  const sameWorkerSig = (a: SessionTaskItem, b: SessionTaskItem): boolean => (
+    a.ports.length === 0
+    && b.ports.length === 0
+    && a.conversation_id === b.conversation_id
+    && a.project_name === b.project_name
+    && a.service_group === b.service_group
+    && a.name === b.name
+    && a.cwd === b.cwd
+    && a.runtime === b.runtime
+    && normalizeWorkerCmd(a.cmd) === normalizeWorkerCmd(b.cmd)
+  );
+  const findClusterRootKey = (it: SessionTaskItem): string => {
+    let cur = it;
+    const seen = new Set<number>([cur.pid]);
+    for (let depth = 0; depth < 8; depth++) {
+      const parent = byPid.get(cur.ppid);
+      if (!parent || seen.has(parent.pid) || !sameWorkerSig(cur, parent)) break;
+      seen.add(parent.pid);
+      cur = parent;
+    }
+    const anchorPpid = cur.ppid > 1 ? cur.ppid : cur.pid;
+    return [
+      it.conversation_id,
+      it.project_name,
+      it.service_group,
+      it.name,
+      it.cwd,
+      it.runtime,
+      normalizeWorkerCmd(it.cmd),
+      String(anchorPpid)
+    ].join('\u0000');
+  };
+
+  const mergedItems: SessionTaskItem[] = [];
+  const workerBuckets = new Map<string, SessionTaskItem[]>();
+  for (const it of uniqueItems) {
+    if (it.ports.length > 0) {
+      mergedItems.push(it);
+      continue;
+    }
+    const key = findClusterRootKey(it);
+    let list = workerBuckets.get(key);
+    if (!list) { list = []; workerBuckets.set(key, list); }
+    list.push(it);
+  }
+  for (const list of workerBuckets.values()) {
+    if (list.length === 1) {
+      mergedItems.push(list[0]);
+      continue;
+    }
+    const pidSet = new Set(list.map(x => x.pid));
+    // 优先选组内父节点作为代表（停止时先杀父节点避免重建 worker），否则选内存最高者
+    list.sort((a, b) => {
+      const aIsParent = pidSet.has(a.ppid) ? 0 : 1;
+      const bIsParent = pidSet.has(b.ppid) ? 0 : 1;
+      if (aIsParent !== bIsParent) return bIsParent - aIsParent;
+      return (b.mem_mb - a.mem_mb) || (a.pid - b.pid);
+    });
+    const lead = list[0];
+    const totalMem = Number(list.reduce((s, x) => s + Number(x.mem_mb || 0), 0).toFixed(1));
+    const totalCmprs = Number(list.reduce((s, x) => s + Number(x.cmprs_mb || 0), 0).toFixed(1));
+    const totalRss = Number(list.reduce((s, x) => s + Number(x.rss_mb || 0), 0).toFixed(1));
+    const totalCpu = Number(list.reduce((s, x) => s + Number(x.cpu_pct || 0), 0).toFixed(1));
+    const oldest = list.reduce((best, x) => (x.age_sec > best.age_sec ? x : best), lead);
+    const workerPids = list.map(x => x.pid);
+    mergedItems.push({
+      ...lead,
+      cpu_pct: totalCpu,
+      mem_mb: totalMem,
+      cmprs_mb: totalCmprs,
+      rss_mb: totalRss,
+      age_sec: oldest.age_sec,
+      etime: oldest.etime || lead.etime,
+      stoppable: list.some(x => x.stoppable),
+      worker_count: list.length,
+      worker_pids: workerPids
+    });
+  }
+  mergedItems.sort((a, b) => (b.ports.length - a.ports.length) || (b.mem_mb - a.mem_mb));
+
+  const limitedItems = mergedItems.slice(0, 36);
   const groupMap = new Map<string, Omit<SessionTaskGroup, 'categories'>>();
   for (const item of limitedItems) {
     const key = item.conversation_id

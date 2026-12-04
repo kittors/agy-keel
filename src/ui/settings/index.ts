@@ -1,5 +1,5 @@
 import { escapeHtml } from '../../core/format.ts';
-import { renderFoundationCss, renderHostThemeSyncScript, renderIcon, renderLoader } from '../foundation/index.ts';
+import { GITHUB_BRAND_SVG, renderFoundationCss, renderHostThemeSyncScript, renderIcon, renderLoader } from '../foundation/index.ts';
 import { renderSettingsClientScript } from './client.ts';
 import { renderSettingsCss } from './styles.ts';
 
@@ -21,7 +21,10 @@ export function renderSettingsViewHtml({
     archive: renderIcon('archive', 15),
     folder: renderIcon('folder', 15),
     chevronDown: renderIcon('chevronDown', 14),
-    check: renderIcon('check', 14)
+    check: renderIcon('check', 14),
+    github: GITHUB_BRAND_SVG,
+    arrowUpRight: renderIcon('arrowUpRight', 13),
+    copy: renderIcon('copy', 13)
   };
   const loaderArc = renderLoader('arc', 'xs');
   const clientScript = renderSettingsClientScript({ authToken, icons, loaderArc, version });
@@ -47,6 +50,7 @@ export function renderSettingsViewHtml({
             ${embedded ? '' : `<a id="btn-back-panel" class="sn-btn sn-ghost sn-ibtn" href="/?token=${encodeURIComponent(authToken)}" aria-label="返回面板" title="返回面板">${icons.arrowLeft}</a>`}
             <h1 class="st-title">Keel</h1>
             <span class="st-ver-badge">v${escapeHtml(version)}</span>
+            <button id="btn-st-github-repo" type="button" class="st-gh-chip" data-open-gh="https://github.com/kittors/agy-keel" title="https://github.com/kittors/agy-keel" aria-label="打开 GitHub 仓库 kittors/agy-keel">${GITHUB_BRAND_SVG}<span>kittors/agy-keel</span>${icons.arrowUpRight}</button>
           </div>
           <div id="cat-nav" class="sn-seg keel-seg-sm" role="tablist" aria-label="设置分类筛选">
             <span class="sn-thumb" aria-hidden="true"></span>

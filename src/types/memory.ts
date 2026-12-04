@@ -56,6 +56,8 @@ export interface SessionTaskItem {
   conversation_title: string;
   conversation_status: string;
   project_name: string;
+  worker_count?: number;
+  worker_pids?: number[];
 }
 
 export interface ServiceCategoryGroup {

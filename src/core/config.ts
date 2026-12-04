@@ -165,6 +165,8 @@ export function normalizeConfig(raw: unknown = {}): KeelConfig {
       sshPasteParse: asBool(ux.sshPasteParse, DEFAULT_CONFIG.ux.sshPasteParse),
       pasteCollapse: asBool(ux.pasteCollapse, DEFAULT_CONFIG.ux.pasteCollapse),
       pasteCollapseThreshold: clampInt(ux.pasteCollapseThreshold, 500, 32000, DEFAULT_CONFIG.ux.pasteCollapseThreshold),
+      fileLinkPaste: asBool(ux.fileLinkPaste, DEFAULT_CONFIG.ux.fileLinkPaste),
+      fileLinkMaxMb: clampInt(ux.fileLinkMaxMb, 1, 32, DEFAULT_CONFIG.ux.fileLinkMaxMb),
       sessionFullTextSearch: asBool(ux.sessionFullTextSearch, DEFAULT_CONFIG.ux.sessionFullTextSearch),
       thinkingTranslate: asBool(ux.thinkingTranslate, DEFAULT_CONFIG.ux.thinkingTranslate),
       translateMode: asEnum(ux.translateMode, TRANSLATE_MODES, DEFAULT_CONFIG.ux.translateMode),

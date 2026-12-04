@@ -1,17 +1,47 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, extname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { CUSTOM_CSS_PATH, PASTE_ATTACHMENT_DIR } from '../core/paths.ts';
 import { readManagedRulesStatus } from '../modules/workspace/rules-manager.ts';
 import { askBtwSideChat, translateText } from '../modules/workspace/translator.ts';
-import { readJsonBody, sendJson } from './http-utils.ts';
+import { readJsonBody, readRawBuffer, sendJson } from './http-utils.ts';
 import type { RouteContext } from './types.ts';
 
 const MAX_PASTE_BYTES = 32 * 1024 * 1024;
+const MAX_PASTE_FILE_BYTES = 64 * 1024 * 1024;
 const MAX_CUSTOM_CSS_BYTES = 64 * 1024;
+const ALLOWED_TEXT_EXTS = new Set(['txt', 'md', 'json', 'csv', 'tsv', 'sql', 'log', 'xml', 'yaml', 'yml', 'html']);
+let lastPruneMs = 0;
+
+function sanitizeAttachName(rawName: string, fallbackExt = '.bin'): string {
+  const base = basename(String(rawName || '').replace(/\\/g, '/').trim());
+  const rawExt = extname(base).toLowerCase();
+  const safeExt = /^\.[a-z0-9]{1,12}$/.test(rawExt) ? rawExt : fallbackExt;
+  const stem = base.slice(0, rawExt ? -rawExt.length : undefined)
+    .replace(/[^\w.\-\u4e00-\u9fa5]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64) || 'pasted-file';
+  return `${stem}${safeExt}`;
+}
+
+function pruneOldPasteAttachments(nowMs = Date.now()): void {
+  if (nowMs - lastPruneMs < 10 * 60_000) return;
+  lastPruneMs = nowMs;
+  try {
+    if (!existsSync(PASTE_ATTACHMENT_DIR)) return;
+    const cutoff = nowMs - 7 * 24 * 3600_000;
+    for (const name of readdirSync(PASTE_ATTACHMENT_DIR)) {
+      const full = join(PASTE_ATTACHMENT_DIR, name);
+      try {
+        const st = statSync(full);
+        if (st.isFile() && st.mtimeMs < cutoff) unlinkSync(full);
+      } catch {}
+    }
+  } catch {}
+}
 
 function expandLocalPath(raw: string): string {
   const trimmed = String(raw || '').trim();
@@ -130,11 +160,36 @@ export async function handleUxRoutes(ctx: RouteContext): Promise<boolean> {
       sendJson(res, 413, { ok: false, error: '粘贴文本超过 32 MiB 上限' });
       return true;
     }
+    const rawExt = String(body.ext || 'txt').toLowerCase().replace(/^\./, '');
+    const ext = ALLOWED_TEXT_EXTS.has(rawExt) ? rawExt : 'txt';
     mkdirSync(PASTE_ATTACHMENT_DIR, { recursive: true, mode: 0o700 });
-    const fileName = `paste-${fmtPasteStamp()}-${randomUUID().slice(0, 6)}.txt`;
+    pruneOldPasteAttachments();
+    const fileName = `paste-${fmtPasteStamp()}-${randomUUID().slice(0, 6)}.${ext}`;
     const filePath = join(PASTE_ATTACHMENT_DIR, fileName);
     writeFileSync(filePath, content, { mode: 0o600 });
-    sendJson(res, 200, { ok: true, path: filePath, name: fileName, bytes });
+    sendJson(res, 200, { ok: true, path: filePath, name: fileName, fileUrl: pathToFileURL(filePath).toString(), bytes });
+    return true;
+  }
+
+  if (method === 'POST' && url.pathname === '/api/ux/paste-file') {
+    let rawBuf: Buffer;
+    try {
+      rawBuf = await readRawBuffer(req, MAX_PASTE_FILE_BYTES);
+    } catch {
+      sendJson(res, 413, { ok: false, error: '粘贴文件超过 64 MiB 上限' });
+      return true;
+    }
+    if (!rawBuf.length) {
+      sendJson(res, 400, { ok: false, error: '粘贴文件为空' });
+      return true;
+    }
+    const safeName = sanitizeAttachName(url.searchParams.get('name') || 'pasted-file.bin');
+    mkdirSync(PASTE_ATTACHMENT_DIR, { recursive: true, mode: 0o700 });
+    pruneOldPasteAttachments();
+    const fileName = `${fmtPasteStamp()}-${randomUUID().slice(0, 4)}-${safeName}`;
+    const filePath = join(PASTE_ATTACHMENT_DIR, fileName);
+    writeFileSync(filePath, rawBuf, { mode: 0o600 });
+    sendJson(res, 200, { ok: true, path: filePath, name: safeName, fileUrl: pathToFileURL(filePath).toString(), bytes: rawBuf.length });
     return true;
   }
 

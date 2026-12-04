@@ -39,6 +39,25 @@ export function readRawBody(req: IncomingMessage, maxBytes = 256 * 1024): Promis
   });
 }
 
+export function readRawBuffer(req: IncomingMessage, maxBytes = 64 * 1024 * 1024): Promise<Buffer> {
+  return new Promise((res, rej) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    req.on('data', chunk => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      total += buf.length;
+      if (total > maxBytes) {
+        rej(new Error('Payload too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(buf);
+    });
+    req.on('end', () => res(Buffer.concat(chunks, total)));
+    req.on('error', rej);
+  });
+}
+
 export async function readJsonBody(req: IncomingMessage, maxBytes = 256 * 1024): Promise<Record<string, unknown>> {
   const raw = await readRawBody(req, maxBytes);
   if (!raw.trim()) return {};

@@ -9,6 +9,9 @@ export interface SettingsIcons {
   folder: string;
   chevronDown: string;
   check: string;
+  github: string;
+  arrowUpRight: string;
+  copy: string;
 }
 
 export interface SettingsClientOptions {
@@ -207,6 +210,7 @@ export function renderSettingsClientScript(opts: SettingsClientOptions): string 
     '        rowHtml("轻量简体中文界面" + sliceTag(m.i18n), "仅润色高频界面词条，不改动对话正文与代码块", switchHtml("modules.i18n", m.i18n, "轻量中文界面"))',
     '      ].join("")),',
     '      renderCdpSection(cfg, cdpInfo, launcher),',
+    '      renderModulesRepoSection(cfg),',
     '      sectionHtml("memory", "核心引擎限额", "修改后自动同步启动器", [',
     '        rowHtml("内存软上限 (GOMEMLIMIT)", "超出上限后核心引擎主动加快内存回收并归还空闲页", segHtml("memory.gomemlimit", mem.gomemlimit, [["2048MiB", "2 GB"], ["2560MiB", "2.5 GB"], ["3072MiB", "3 GB"], ["4096MiB", "4 GB"]])),',
     '        rowHtml("回收积极度 (GOGC)", "数值越小回收越早、内存占用越省，默认推荐 50", segHtml("memory.gogc", mem.gogc, [["35", "35"], ["50", "50"], ["75", "75"], ["100", "100"]])),',
@@ -254,7 +258,7 @@ export function renderSettingsClientScript(opts: SettingsClientOptions): string 
     '      inp.onchange = function () {',
     '        const path = inp.getAttribute("data-toggle").split(".");',
     '        const patch = path.length === 2 ? { [path[0]]: { [path[1]]: inp.checked } } : { [path[0]]: inp.checked };',
-    '        const needRe = path[0] === "modules" || path[1] === "pasteCollapse" || path[1] === "folderDropProject" || path[1] === "userBubbleTint" || path[1] === "builtinSessionRules" || path[1] === "stageProgressRule" || path[1] === "parallelReadRule" || path[1] === "thinkingTranslate";',
+    '        const needRe = path[0] === "modules" || path[1] === "pasteCollapse" || path[1] === "fileLinkPaste" || path[1] === "folderDropProject" || path[1] === "userBubbleTint" || path[1] === "builtinSessionRules" || path[1] === "stageProgressRule" || path[1] === "parallelReadRule" || path[1] === "thinkingTranslate";',
     '        patchConfig(patch, { rerender: needRe }).then(function () {',
     '          if (path[1] === "builtinSessionRules" || path[1] === "stageProgressRule" || path[1] === "parallelReadRule") {',
     '            api("/api/ux/rules-status").then(function (r) { if (r && r.rules) { rulesInfo = r.rules; render(); } });',
@@ -285,7 +289,7 @@ export function renderSettingsClientScript(opts: SettingsClientOptions): string 
     '          if (pv) pv.setAttribute("data-style", val);',
     '        }',
     '        const parts = group.split(".");',
-    '        const valTyped = parts[1] === "sidebarProjectLimit" || parts[1] === "customFontWeight" || parts[1] === "pasteCollapseThreshold" ? Number(val) : val;',
+    '        const valTyped = parts[1] === "sidebarProjectLimit" || parts[1] === "customFontWeight" || parts[1] === "pasteCollapseThreshold" || parts[1] === "fileLinkMaxMb" ? Number(val) : val;',
     '        const patch = parts.length === 2 ? { [parts[0]]: { [parts[1]]: valTyped } } : { [parts[0]]: valTyped };',
     '        patchConfig(patch, { rerender: group === "memory.gomemlimit" || group === "memory.gogc" || group === "language" });',
     '      };',
