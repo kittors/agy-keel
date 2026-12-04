@@ -1,4 +1,5 @@
 import { normalizeEmail } from './accounts.ts';
+import { aggregateCanonicalModelRows, canonicalModelDisplayName, classifyHealthCellState } from './pricing.ts';
 import type { SqlParam, TimeBounds } from './sqlite.ts';
 import {
   buildAccountFilterSql,
@@ -154,7 +155,7 @@ export function getDashboard(
   const ttftP50Ms = queryTtftAt(0.5);
   const ttftP90Ms = queryTtftAt(0.9);
 
-  const byModel = store.prepare(`
+  const rawByModel = store.prepare(`
     SELECT
       model,
       COUNT(*) AS requests,
@@ -165,28 +166,16 @@ export function getDashboard(
       COALESCE(SUM(cache_read_tokens), 0) AS cacheReadTokens,
       COALESCE(SUM(output_tokens), 0) AS outputTokens,
       COALESCE(SUM(cost_usd), 0) AS costUsd,
-      AVG(ttft_ms) AS avgTtftMs,
+      SUM(CASE WHEN ttft_ms IS NOT NULL THEN ttft_ms ELSE 0 END) AS ttftSum,
+      SUM(CASE WHEN ttft_ms IS NOT NULL THEN 1 ELSE 0 END) AS ttftCnt,
       SUM(CASE WHEN output_tokens > 0 AND streaming_ms > 0 THEN output_tokens ELSE 0 END) AS timedOut,
       SUM(CASE WHEN output_tokens > 0 AND streaming_ms > 0 THEN streaming_ms ELSE 0 END) AS timedMs
     FROM requests
     WHERE is_duplicate = 0 AND ${tf.sql}${acctFilter.sql}
     GROUP BY model
     ORDER BY totalTokens DESC
-    LIMIT 12
-  `).all(...tf.params, ...acctFilter.params).map(r => {
-    const tIn = Number(r.inputTokens) + Number(r.cacheReadTokens);
-    const reqs = Number(r.requests) || 0;
-    return {
-      model: String(r.model || ''),
-      requests: reqs,
-      successPercent: reqs > 0 ? Math.round((Number(r.successCount || 0) / reqs) * 100) : 100,
-      totalTokens: Number(r.totalTokens),
-      cacheHitPercent: tIn > 0 ? Number(((Number(r.cacheReadTokens) / tIn) * 100).toFixed(1)) : null,
-      costUsd: Number(Number(r.costUsd).toFixed(4)),
-      avgTps: Number(r.timedMs) > 0 ? Number(((Number(r.timedOut) * 1000) / Number(r.timedMs)).toFixed(1)) : null,
-      avgTtftMs: r.avgTtftMs !== null && r.avgTtftMs !== undefined ? Math.round(Number(r.avgTtftMs)) : null
-    };
-  });
+  `).all(...tf.params, ...acctFilter.params);
+  const byModel = aggregateCanonicalModelRows(rawByModel, 12);
 
   const bySource = store.prepare(`
     SELECT source, COUNT(*) AS requests,
@@ -284,7 +273,7 @@ export function getDashboard(
     gridCells[gi].tokens += tok;
     gridCells[gi].costUsd += cost;
 
-    const hm = healthMap.get(String(r.model || ''));
+    const hm = healthMap.get(canonicalModelDisplayName(String(r.model || '')));
     if (hm) {
       const hi = Math.floor(frac * HEALTH_N);
       hm.requests += 1;
@@ -315,7 +304,7 @@ export function getDashboard(
         requests: c.requests,
         errors: c.errors,
         drops: c.drops,
-        state: c.requests === 0 ? 'empty' : (c.errors > 0 ? 'err' : (c.drops > 0 ? 'drop' : 'ok'))
+        state: classifyHealthCellState(c.requests, c.errors, c.drops)
       }))
     };
   });

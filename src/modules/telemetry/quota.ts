@@ -1,10 +1,10 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { requestLocalJson } from '../../core/http-client.ts';
 import { ANTIGRAVITY_DIR } from '../../core/paths.ts';
 import { FIVE_HOURS_MS, SEVEN_DAYS_MS } from './accounts.ts';
 import type { CodexQuotaSnapshot } from './codex-quota.ts';
 import { readLocalCodexQuota } from './codex-quota.ts';
+import { fetchLiveQuotaFromLanguageServer } from './ls-quota.ts';
 
 export interface QuotaBucketItem {
   id: string;
@@ -73,42 +73,24 @@ export function createQuotaReader({ appDataDir = ANTIGRAVITY_DIR, ttlMs = 60_000
       return cached.value;
     }
 
-    const lsAddress = process.env.ANTIGRAVITY_LS_ADDRESS || '';
-    const csrfToken = process.env.ANTIGRAVITY_CSRF_TOKEN || '';
     let buckets: QuotaBucketItem[] = [];
     let source = 'none';
 
-    if (lsAddress && csrfToken) {
-      const res = await requestLocalJson({
-        url: `http://${lsAddress}/product.v1.UserService/GetUserStatus`,
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Connect-Protocol-Version': '1',
-          'x-antigravity-csrf-token': csrfToken
-        },
-        body: JSON.stringify({}),
-        timeoutMs: 2500
-      });
-      const data = res.data as {
-        quotaInfo?: { buckets?: Array<Record<string, unknown>> };
-        userStatus?: { quotaBuckets?: Array<Record<string, unknown>> };
-      } | null;
-      const rawBuckets = data?.quotaInfo?.buckets || data?.userStatus?.quotaBuckets || [];
-      if (res.ok && Array.isArray(rawBuckets) && rawBuckets.length > 0) {
-        source = 'language_server';
-        buckets = rawBuckets.map(b => {
-          const resetMs = Date.parse(String(b.resetTime || '')) || (nowMs + FIVE_HOURS_MS);
-          const frac = Number(b.remainingFraction ?? b.remaining ?? 1);
-          const windowKind: '5h' | 'weekly' = (resetMs - nowMs) > FIVE_HOURS_MS * 1.5 ? 'weekly' : '5h';
-          return {
-            id: String(b.bucketId || b.id || ''),
-            group: String(b.groupName || b.modelGroup || 'default'),
+    const lsQuota = await fetchLiveQuotaFromLanguageServer({ forceRefresh: force, nowMs }).catch(() => null);
+    if (lsQuota?.available && Array.isArray(lsQuota.groups) && lsQuota.groups.length > 0) {
+      source = 'language_server';
+      for (const g of lsQuota.groups) {
+        for (const b of g.buckets || []) {
+          if (b.remainingFraction == null) continue;
+          const windowKind: '5h' | 'weekly' = b.window === 'weekly' ? 'weekly' : '5h';
+          buckets.push({
+            id: String(b.bucketId || ''),
+            group: String(g.displayName || 'default'),
             window: windowKind,
-            remainingPercent: Number((Math.max(0, Math.min(1, frac)) * 100).toFixed(1)),
-            resetTimeMs: resetMs
-          };
-        });
+            remainingPercent: Number((Math.max(0, Math.min(1, b.remainingFraction)) * 100).toFixed(1)),
+            resetTimeMs: Number(b.resetTimeMs || (nowMs + (windowKind === 'weekly' ? SEVEN_DAYS_MS : FIVE_HOURS_MS)))
+          });
+        }
       }
     }
 

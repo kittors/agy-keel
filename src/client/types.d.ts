@@ -87,6 +87,7 @@ export interface KeelClientApi {
   getRemoteSliceMap(): Record<string, string>;
   registerFastMutate(fnOrKey: FastMutateCallback | string, maybeFn?: FastMutateCallback): void;
   unregisterFastMutate(fnOrKey: FastMutateCallback | string): void;
+  mergeI18nDict?: (patch: Record<string, string>) => void;
   applyState(patch: Partial<KeelClientState>): void;
   getBoot(): KeelClientBoot | null;
   getState(): KeelClientState;

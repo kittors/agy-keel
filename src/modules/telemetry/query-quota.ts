@@ -24,6 +24,8 @@ export type { LiveQuotaBucketInput, LiveQuotaGroupInput };
 
 export interface LiveQuotaInput {
   available?: boolean;
+  source?: string;
+  reason?: string;
   email?: string;
   name?: string;
   userTier?: TierInput | null;
@@ -171,7 +173,7 @@ export function getQuotaDashboard(
   let fetchedAt = Number(liveQuota?.fetchedAt || now);
 
   if (liveQuota?.available && rawGroups.length > 0) {
-    source = 'live-cdp';
+    source = liveQuota.source === 'live-ls' ? 'live-ls' : 'live-cdp';
   } else if (samples.length > 0) {
     source = 'local-cache';
     if (!email) {
@@ -207,7 +209,7 @@ export function getQuotaDashboard(
   }
 
   // 实时同步时自动记录本周期各窗口干净采样点并持久化到 keel/quota-samples.json
-  if (source === 'live-cdp' && email && rawGroups.length > 0) {
+  if ((source === 'live-cdp' || source === 'live-ls') && email && rawGroups.length > 0) {
     const batchToRecord: Array<{
       bucketId: string;
       groupName: string;
@@ -368,6 +370,7 @@ export function getQuotaDashboard(
   return {
     available: groups.length > 0 || accounts.length > 0,
     source,
+    reason: liveQuota?.reason || '',
     email,
     name: liveQuota?.name || metaForEmail?.name || '',
     subscription,

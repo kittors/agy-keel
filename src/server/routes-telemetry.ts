@@ -1,3 +1,4 @@
+import { fetchLiveQuotaFromLanguageServer } from '../modules/telemetry/ls-quota.ts';
 import { searchConversations } from '../modules/telemetry/search.ts';
 import { sendJson } from './http-utils.ts';
 import type { RouteContext } from './types.ts';
@@ -19,7 +20,10 @@ export async function handleTelemetryRoutes(ctx: RouteContext): Promise<boolean>
   if (url.pathname === '/api/quota') {
     const store = ctx.getTelemetry();
     const forceRefresh = url.searchParams.get('refresh') === '1';
-    const live = await cdpHub.inspectUserQuota({ forceRefresh }).catch(() => null);
+    const lsLive = await fetchLiveQuotaFromLanguageServer({ forceRefresh }).catch(() => null);
+    const live = lsLive?.available
+      ? lsLive
+      : (await cdpHub.inspectUserQuota({ forceRefresh }).catch(() => null)) || lsLive;
     const out = store
       ? store.getQuotaDashboard(live)
       : { available: false, source: 'disabled', email: '', subscription: null, groups: [], fetchedAt: Date.now() };

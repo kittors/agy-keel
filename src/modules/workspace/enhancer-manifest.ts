@@ -34,7 +34,9 @@ export const CLIENT_REMOTE_SLICE_PARTS: Record<string, readonly string[]> = {
   'ux-session-actions': ['ux/session-actions.ts'],
   'ux-auto-approve': ['ux/auto-approve.ts'],
   'ux-translate': ['ux/thinking-translate.ts'],
-  'ux-btw': ['ux/btw-sidechat.ts']
+  'ux-btw': ['ux/btw-sidechat.ts'],
+  'i18n-settings': ['i18n/dict-settings.ts'],
+  'i18n-ext': ['i18n/dict-ext.ts']
 };
 
 export const CLIENT_SLICE_PARTS: Record<string, readonly string[]> = {
@@ -235,7 +237,9 @@ export function buildClientInjectionBundle({
     if (config?.ux?.thinkingTranslate) activeSlices.push('ux-translate');
     if (config?.ux?.btwSideChat !== false) activeSlices.push('ux-btw');
   }
-  if (config?.modules?.i18n && config?.language !== 'en-US') activeSlices.push('i18n');
+  if (config?.modules?.i18n && config?.language !== 'en-US') {
+    activeSlices.push('i18n', 'i18n-settings', 'i18n-ext');
+  }
 
   const inlineSlices = activeSlices.filter(s => s in CLIENT_INLINE_SLICE_PARTS);
   const remoteSliceNames = activeSlices.filter(s => s in CLIENT_REMOTE_SLICE_PARTS);

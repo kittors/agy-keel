@@ -31,8 +31,90 @@ export const BASELINE_RATES: readonly ModelPricingRate[] = [
   { model: 'claude-sonnet-4-6', input: 3, cache: 0.3, output: 15, contextWindow: 200000 }
 ];
 
+const CANONICAL_MODEL_TITLES: Readonly<Record<string, string>> = Object.freeze({
+  'gemini-4-carbon': 'Gemini 4 Carbon',
+  'gemini-4-argon': 'Gemini 4 Argon',
+  'gemini-4-neon': 'Gemini 4 Neon',
+  'gemini-4-hydrogen': 'Gemini 4 Hydrogen',
+  'gemini-3-1-pro': 'Gemini 3.1 Pro',
+  'gemini-3-8-flash': 'Gemini 3.8 Flash',
+  'claude-opus-5-5': 'Claude Opus 5.5',
+  'claude-sonnet-5-5': 'Claude Sonnet 5.5',
+  'claude-opus-4-6': 'Claude Opus 4.6',
+  'claude-sonnet-4-6': 'Claude Sonnet 4.6'
+});
+
+function stripModelSourcePrefix(raw: string): string {
+  return String(raw || '').trim().replace(/^(?:agy-cli|models|google|anthropic|openai)\//i, '').trim();
+}
+
+export function canonicalModelDisplayName(modelLabel = ''): string {
+  const cleaned = stripModelSourcePrefix(modelLabel)
+    .replace(/\s*\((?:XHigh|Extra High|High|Medium|Low|Thinking|CLI)\)\s*$/i, '')
+    .trim();
+  if (!cleaned) return 'Unknown Model';
+  if (/^orchestrator\b/i.test(cleaned)) return cleaned;
+  const slug = cleaned.toLowerCase().replace(/\([^)]*\)/g, '').trim().replace(/\.+/g, '-').replace(/\s+/g, '-');
+  if (CANONICAL_MODEL_TITLES[slug]) return CANONICAL_MODEL_TITLES[slug];
+  if (!/[A-Z]/.test(cleaned) && /[-_]/.test(cleaned)) {
+    return cleaned.split(/[-_]+/).filter(Boolean).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+  }
+  return cleaned;
+}
+
+export function classifyHealthCellState(requests: number, errors: number, drops: number): 'empty' | 'ok' | 'warn' | 'drop' | 'err' {
+  if (requests <= 0) return 'empty';
+  const errRate = errors / requests;
+  if (errRate >= 0.15 || (errors >= 2 && requests < 5)) return 'err';
+  if (errors > 0) return 'warn';
+  if (drops > 0) return 'drop';
+  return 'ok';
+}
+
+export function aggregateCanonicalModelRows(rows: ReadonlyArray<Record<string, unknown>>, limit = 12) {
+  const grouped = new Map<string, {
+    model: string; requests: number; successCount: number; totalTokens: number;
+    inputTokens: number; cacheReadTokens: number; costUsd: number;
+    ttftSum: number; ttftCnt: number; timedOut: number; timedMs: number;
+  }>();
+  for (const r of rows) {
+    const canon = canonicalModelDisplayName(String(r.model || ''));
+    const cur = grouped.get(canon) || {
+      model: canon, requests: 0, successCount: 0, totalTokens: 0,
+      inputTokens: 0, cacheReadTokens: 0, costUsd: 0, ttftSum: 0, ttftCnt: 0, timedOut: 0, timedMs: 0
+    };
+    cur.requests += Number(r.requests) || 0;
+    cur.successCount += Number(r.successCount) || 0;
+    cur.totalTokens += Number(r.totalTokens) || 0;
+    cur.inputTokens += Number(r.inputTokens) || 0;
+    cur.cacheReadTokens += Number(r.cacheReadTokens) || 0;
+    cur.costUsd += Number(r.costUsd) || 0;
+    cur.ttftSum += Number(r.ttftSum) || 0;
+    cur.ttftCnt += Number(r.ttftCnt) || 0;
+    cur.timedOut += Number(r.timedOut) || 0;
+    cur.timedMs += Number(r.timedMs) || 0;
+    grouped.set(canon, cur);
+  }
+  return [...grouped.values()]
+    .sort((a, b) => b.totalTokens - a.totalTokens)
+    .slice(0, limit)
+    .map(m => {
+      const tIn = m.inputTokens + m.cacheReadTokens;
+      return {
+        model: m.model,
+        requests: m.requests,
+        successPercent: m.requests > 0 ? Math.round((m.successCount / m.requests) * 100) : 100,
+        totalTokens: m.totalTokens,
+        cacheHitPercent: tIn > 0 ? Number(((m.cacheReadTokens / tIn) * 100).toFixed(1)) : null,
+        costUsd: Number(m.costUsd.toFixed(4)),
+        avgTps: m.timedMs > 0 ? Number(((m.timedOut * 1000) / m.timedMs).toFixed(1)) : null,
+        avgTtftMs: m.ttftCnt > 0 ? Math.round(m.ttftSum / m.ttftCnt) : null
+      };
+    });
+}
+
 export function normalizePricingKey(modelLabel = '', role = ''): string {
-  const raw = String(modelLabel || '').trim();
+  const raw = stripModelSourcePrefix(modelLabel);
   if (/orchestrator/i.test(raw)) {
     if (role === 'execution' && /^orchestrator\b/i.test(raw)) return 'gemini-4-hydrogen';
     const claude = raw.match(/claude[\s-]*(opus|sonnet|haiku)[\s-]*(\d+)[.-](\d+)/i);

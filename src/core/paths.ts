@@ -44,20 +44,32 @@ export const LAUNCH_AGENTS_DIR = join(HOME_DIR, 'Library', 'LaunchAgents');
 export const LAUNCH_AGENT_LABEL = 'com.kittors.agy-keel';
 export const LAUNCH_AGENT_PLIST = join(LAUNCH_AGENTS_DIR, `${LAUNCH_AGENT_LABEL}.plist`);
 
-export const ANTIGRAVITY_SUPPORT_DIRS = [
-  join(HOME_DIR, 'Library', 'Application Support', 'Antigravity'),
-  ...(process.env.APPDATA ? [join(process.env.APPDATA, 'Antigravity')] : []),
-  join(HOME_DIR, '.config', 'Antigravity')
-];
+function buildSupportDirs(): string[] {
+  const macDir = join(HOME_DIR, 'Library', 'Application Support', 'Antigravity');
+  const winDirs = [
+    ...(process.env.APPDATA ? [join(process.env.APPDATA, 'Antigravity')] : []),
+    join(HOME_DIR, 'AppData', 'Roaming', 'Antigravity')
+  ];
+  const linuxDirs = [
+    ...(process.env.XDG_CONFIG_HOME ? [join(process.env.XDG_CONFIG_HOME, 'Antigravity')] : []),
+    join(HOME_DIR, '.config', 'Antigravity')
+  ];
+  const ordered = process.platform === 'win32'
+    ? [...winDirs, ...linuxDirs, macDir]
+    : (process.platform === 'linux' ? [...linuxDirs, macDir, ...winDirs] : [macDir, ...linuxDirs, ...winDirs]);
+  return [...new Set(ordered)];
+}
 
-export function resolveDevToolsPortFile(): string {
+export const ANTIGRAVITY_SUPPORT_DIRS = buildSupportDirs();
+
+export function resolveDevToolsPortFile(supportDirs: readonly string[] = ANTIGRAVITY_SUPPORT_DIRS): string {
   const envFile = process.env.ANTIGRAVITY_CDP_PORT_FILE || process.env.AGY_BROWSER_ACTIVE_PORT_FILE;
   if (envFile && existsSync(envFile)) return envFile;
-  for (const dir of ANTIGRAVITY_SUPPORT_DIRS) {
+  for (const dir of supportDirs) {
     const candidate = join(dir, 'DevToolsActivePort');
     if (existsSync(candidate)) return candidate;
   }
-  return join(ANTIGRAVITY_SUPPORT_DIRS[0], 'DevToolsActivePort');
+  return join(supportDirs[0] || join(HOME_DIR, '.config', 'Antigravity'), 'DevToolsActivePort');
 }
 
 export function ensureKeelDirs(): void {

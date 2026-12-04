@@ -110,9 +110,10 @@ function buildQuotaEvalExpr(allowForce: boolean): string {
 }
 
 export function createSharedCdpHub({
-  portFile = resolveDevToolsPortFile(),
+  portFile,
   onReachableChange
 }: { portFile?: string; onReachableChange?: (reachable: boolean, port: number | null) => void } = {}) {
+  const explicitPortFile = portFile;
   let lastPort: number | null = null;
   let lastReachable: boolean | null = null;
   let lastSyncAtMs = 0;
@@ -126,7 +127,8 @@ export function createSharedCdpHub({
   let lastForceQuotaAtMs = 0;
 
   function getPort(): number | null {
-    lastPort = readDevToolsPort(portFile);
+    const targetFile = explicitPortFile || resolveDevToolsPortFile();
+    lastPort = readDevToolsPort(targetFile);
     if (!lastPort) lastReachable = false;
     return lastPort;
   }

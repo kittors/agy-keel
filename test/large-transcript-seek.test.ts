@@ -135,9 +135,9 @@ test('client bundle splits remote slices cleanly and unregisters cleanly when di
     language: 'zh-CN'
   });
   const fullBundle = buildClientInjectionBundle({ config: fullCfg, sidecarBaseUrl: 'http://127.0.0.1:4000', authToken: 'tok' });
-  assert.deepEqual(fullBundle.activeSlices, ['spotlight', 'composer', 'ux', 'ux-file-menu', 'ux-input', 'ux-folder-drop', 'ux-session-actions', 'ux-btw', 'i18n']);
+  assert.deepEqual(fullBundle.activeSlices, ['spotlight', 'composer', 'ux', 'ux-file-menu', 'ux-input', 'ux-folder-drop', 'ux-session-actions', 'ux-btw', 'i18n', 'i18n-settings', 'i18n-ext']);
   assert.deepEqual(fullBundle.inlineSlices, ['spotlight', 'composer', 'i18n']);
-  assert.deepEqual(fullBundle.remoteSlices.map(s => s.name), ['ux', 'ux-file-menu', 'ux-input', 'ux-folder-drop', 'ux-session-actions', 'ux-btw']);
+  assert.deepEqual(fullBundle.remoteSlices.map(s => s.name), ['ux', 'ux-file-menu', 'ux-input', 'ux-folder-drop', 'ux-session-actions', 'ux-btw', 'i18n-settings', 'i18n-ext']);
   assert.ok(fullBundle.totalBytes < 158 * 1024, `Inline bundle should drop below 158 KB, got ${fullBundle.totalBytes}`);
 
   const uxSlice = buildRemoteClientSlice('ux');
@@ -146,7 +146,7 @@ test('client bundle splits remote slices cleanly and unregisters cleanly when di
   assert.equal(buildRemoteClientSlice('non-existent'), null);
 
   const uxOffCfg = normalizeConfig({
-    modules: { memoryGuard: true, spotlight: true, telemetry: true, composerIndicators: true, workspaceUx: false, i18n: true },
+    modules: { memoryGuard: true, spotlight: true, telemetry: true, composerIndicators: true, workspaceUx: false, i18n: false },
     language: 'zh-CN'
   });
   const uxOffBundle = buildClientInjectionBundle({ config: uxOffCfg, sidecarBaseUrl: 'http://127.0.0.1:4000', authToken: 'tok' });

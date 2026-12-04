@@ -27,6 +27,13 @@ export function renderAuxAnalyticsCss(): string {
       @media (hover: hover) { .keel-hm-sq:hover { transform: scale(1.2); } }
       .keel-hm-axis { display: flex; align-items: center; justify-content: space-between; font: 400 10.5px/14px var(--sn-sans); font-variant-numeric: tabular-nums; color: var(--sn-label3); }
 
+      .keel-hl-meta { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+      .keel-hl-legend { display: inline-flex; align-items: center; gap: 8px; font: 400 11px/14px var(--sn-sans); color: var(--sn-label3); }
+      .keel-hl-legend span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+      .keel-hl-legend i { width: 7px; height: 7px; border-radius: 2px; display: inline-block; flex: none; }
+      .keel-hl-legend i.is-ok { background: var(--sn-hl-ok); }
+      .keel-hl-legend i.is-warn { background: var(--sn-hl-drop); }
+      .keel-hl-legend i.is-err { background: var(--sn-hl-err); }
       .keel-hl-list { display: flex; flex-direction: column; gap: 10px; }
       .keel-hl-row { display: grid; grid-template-columns: minmax(118px, 158px) minmax(0, 1fr) 38px; align-items: center; gap: 10px; }
       .keel-hl-model { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 7px; min-width: 0; font: 500 12px/18px var(--sn-sans); color: var(--sn-label); cursor: pointer; padding: 2px 4px; margin: -2px -4px; border-radius: 6px; transition: background-color 120ms var(--sn-ease-out); }
@@ -42,8 +49,15 @@ export function renderAuxAnalyticsCss(): string {
       .keel-hl-pct { text-align: right; font: 500 11.5px/16px var(--sn-sans); font-variant-numeric: tabular-nums; color: var(--sn-label2); }
 
       .keel-dist-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-      .keel-dist-body { display: grid; grid-template-columns: 108px minmax(0, 1fr); align-items: center; gap: 16px; }
-      .keel-ring-box { position: relative; width: 108px; height: 108px; flex: none; }
+      .keel-dist-body { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: center; gap: 14px; }
+      .keel-ring-box { position: relative; width: 96px; height: 96px; flex: none; }
+      @media (max-width: 820px) {
+        .keel-dist-body { grid-template-columns: 1fr; justify-items: center; gap: 12px; }
+        .keel-dist-list { width: 100%; }
+      }
+      @media (max-width: 520px) {
+        .keel-dist-grid { grid-template-columns: 1fr; }
+      }
       .keel-ring-box svg { display: block; width: 100%; height: 100%; }
       .keel-ring-seg { cursor: pointer; transition: opacity 140ms var(--sn-ease-out); }
       @media (hover: hover) { .keel-ring-seg:hover { opacity: .82; } }

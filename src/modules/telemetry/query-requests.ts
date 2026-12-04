@@ -1,3 +1,4 @@
+import { canonicalModelDisplayName } from './pricing.ts';
 import type { SqlParam } from './sqlite.ts';
 import { buildAccountFilterSql, buildTimeFilterSql, resolveTimeBounds } from './sqlite.ts';
 import type { TelemetryRuntimeContext } from './sync.ts';
@@ -50,9 +51,16 @@ export function queryRequests(
     where.push(acctFilter.sql.replace(/^\s*AND\s+/i, ''));
     params.push(...acctFilter.params);
   }
+  const allDistinctModels = store.prepare('SELECT DISTINCT model FROM requests ORDER BY model ASC').all().map(r => String(r.model || ''));
   if (model) {
-    where.push('model = ?');
-    params.push(model);
+    const matched = allDistinctModels.filter(m => m === model || canonicalModelDisplayName(m) === model);
+    if (matched.length > 1) {
+      where.push(`model IN (${matched.map(() => '?').join(', ')})`);
+      params.push(...matched);
+    } else {
+      where.push('model = ?');
+      params.push(matched[0] || model);
+    }
   }
   if (onlyCacheDrop || status === 'drop') where.push('cache_drop = 1');
   else if (status === 'error') where.push("error_msg != ''");
@@ -80,6 +88,6 @@ export function queryRequests(
     LIMIT ? OFFSET ?
   `).all(...params, safeSize, (safePage - 1) * safeSize);
 
-  const models = store.prepare('SELECT DISTINCT model FROM requests ORDER BY model ASC').all().map(r => String(r.model || ''));
+  const models = allDistinctModels;
   return { total, page: safePage, pageSize: safeSize, items, models };
 }

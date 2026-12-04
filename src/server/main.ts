@@ -15,6 +15,7 @@ import type { ModuleRegistry } from '../core/registry.ts';
 import { createUpdateChecker } from '../core/updater.ts';
 import type { MemoryGuardModule } from '../modules/memory-guard/service.ts';
 import type { SpotlightModule } from '../modules/spotlight/service.ts';
+import { fetchLiveQuotaFromLanguageServer } from '../modules/telemetry/ls-quota.ts';
 import { createQuotaReader } from '../modules/telemetry/quota.ts';
 import type { TelemetryStore } from '../modules/telemetry/store.ts';
 import { buildClientInjectionBundle } from '../modules/workspace/enhancer-manifest.ts';
@@ -243,7 +244,10 @@ export async function startKeelMicrokernel({
     const sampleQuotaOnce = async (): Promise<void> => {
       const store = getTelemetry();
       if (!store) return;
-      const live = await cdpHub.inspectUserQuota({ forceRefresh: false }).catch(() => null);
+      const lsLive = await fetchLiveQuotaFromLanguageServer({ forceRefresh: false }).catch(() => null);
+      const live = lsLive?.available
+        ? lsLive
+        : await cdpHub.inspectUserQuota({ forceRefresh: false }).catch(() => null);
       if (live?.available) store.getQuotaDashboard(live);
     };
     const initQuotaTimer = setTimeout(() => { void sampleQuotaOnce(); }, 18_000);
