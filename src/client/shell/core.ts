@@ -123,11 +123,29 @@ function applyState(patch: Partial<KeelClientState>): void {
   scheduleTick();
 }
 
+function isOwnNode(node: Node | null): boolean {
+  const el = node instanceof Element ? node : node?.parentElement;
+  return Boolean(el?.closest?.(`[data-agy-ext-root="${EXT_ROOT}"]`));
+}
+
+function isOwnMutation(m: MutationRecord): boolean {
+  if (m.type === 'attributes' && /^(?:data-agy-sp-|data-keel-)/.test(m.attributeName || '')) return true;
+  if (isOwnNode(m.target)) return true;
+  if (m.type === 'childList' && m.addedNodes.length + m.removedNodes.length > 0) {
+    for (const n of m.addedNodes) if (!isOwnNode(n)) return false;
+    for (const n of m.removedNodes) if (!isOwnNode(n)) return false;
+    return true;
+  }
+  return false;
+}
+
 function startObserver(): void {
   if (shellRt.observer || typeof MutationObserver !== 'function') return;
   shellRt.observer = new MutationObserver(mutations => {
+    const external = mutations.filter(m => !isOwnMutation(m));
+    if (external.length === 0) return;
     if (shellRt.fastMutateHandlers.size > 0) {
-      for (const fn of shellRt.fastMutateHandlers.values()) { try { fn(mutations); } catch {} }
+      for (const fn of shellRt.fastMutateHandlers.values()) { try { fn(external); } catch {} }
     }
     scheduleTick();
   });

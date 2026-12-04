@@ -227,3 +227,99 @@ test('non-structural config edits keep bundle hash stable and hot-reload preserv
   assert.equal(unrelatedEl.removed, true);
   assert.equal(nativePane.style.display, 'none');
 });
+
+test('client shell MutationObserver ignores Keel own DOM mutations and spotlight excludes subagent nodes', () => {
+  const cfg = normalizeConfig({
+    modules: { memoryGuard: true, spotlight: false, telemetry: false, composerIndicators: false, workspaceUx: false, i18n: false }
+  });
+  const bundle = buildClientInjectionBundle({ config: cfg, sidecarBaseUrl: 'http://127.0.0.1:4000', authToken: 'tok' });
+
+  let observedCallback: ((list: unknown[]) => void) | null = null;
+  let tickRuns = 0;
+  const timers: Array<() => void> = [];
+  const flushTimers = () => { while (timers.length) timers.shift()?.(); };
+  class FakeMutationObserver {
+    constructor(cb: (list: unknown[]) => void) { observedCallback = cb; }
+    observe() {}
+    disconnect() {}
+  }
+  class FakeElement {
+    extRoot: string | null;
+    parentElement: FakeElement | null = null;
+    constructor(extRoot: string | null = null) { this.extRoot = extRoot; }
+    closest(sel: string): FakeElement | null {
+      if (sel.includes('data-agy-ext-root="agy-keel"') && this.extRoot === 'agy-keel') return this;
+      return this.parentElement?.closest(sel) || null;
+    }
+  }
+  const ownEl = new FakeElement('agy-keel');
+  const nativeEl = new FakeElement(null);
+  const noopNode = {
+    tagName: 'DIV',
+    style: {},
+    dataset: {},
+    setAttribute() {},
+    getAttribute() { return null; },
+    removeAttribute() {},
+    appendChild() {},
+    querySelector() { return null; },
+    querySelectorAll() { return []; },
+    remove() {}
+  };
+  const sandbox: Record<string, unknown> = {
+    window: null,
+    Element: FakeElement,
+    MutationObserver: FakeMutationObserver,
+    document: {
+      hidden: false,
+      body: noopNode,
+      head: noopNode,
+      documentElement: noopNode,
+      getElementById: () => null,
+      createElement: () => ({ ...noopNode }),
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener() {},
+      removeEventListener() {}
+    },
+    location: { pathname: '/', search: '' },
+    URL,
+    URLSearchParams,
+    getComputedStyle: () => ({ position: 'static', getPropertyValue: () => '' }),
+    setTimeout: (fn: () => void) => { timers.push(fn); return timers.length; },
+    clearTimeout() { timers.length = 0; },
+    fetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve({}) })
+  };
+  sandbox.window = sandbox;
+  (sandbox as { addEventListener: () => void; removeEventListener: () => void }).addEventListener = () => {};
+  (sandbox as { addEventListener: () => void; removeEventListener: () => void }).removeEventListener = () => {};
+  vm.createContext(sandbox);
+  vm.runInContext(bundle.code, sandbox);
+
+  const api = (sandbox as { __AGY_KEEL__: { registerSlice(name: string, slice: { onTick(): void }): void } }).__AGY_KEEL__;
+  flushTimers();
+  api.registerSlice('probe', { onTick() { tickRuns++; } });
+  tickRuns = 0;
+
+  assert.ok(observedCallback, 'MutationObserver should be active');
+  const cb = observedCallback as (list: unknown[]) => void;
+  // 1) Mutations inside Keel own DOM or data-agy-sp-* attributes must NOT re-trigger onTick
+  cb([
+    { type: 'childList', target: ownEl, addedNodes: [], removedNodes: [] },
+    { type: 'attributes', target: nativeEl, attributeName: 'data-agy-sp-status', addedNodes: [], removedNodes: [] },
+    { type: 'childList', target: nativeEl, addedNodes: [ownEl], removedNodes: [] }
+  ]);
+  flushTimers();
+  assert.equal(tickRuns, 0, 'Keel own DOM mutations must not self-trigger scheduleTick');
+
+  // 2) External native mutations still trigger onTick normally
+  cb([{ type: 'childList', target: nativeEl, addedNodes: [nativeEl], removedNodes: [] }]);
+  flushTimers();
+  assert.equal(tickRuns, 1, 'External host DOM mutations must trigger scheduleTick');
+
+  // 3) Static check on spotlight sidebar-dom: excludes subagent nodes & recognizes native 2.0 testids directly
+  const sidebarDomSrc = readFileSync(join(PLUGIN_ROOT, 'src', 'client', 'spotlight', 'sidebar-dom.ts'), 'utf8');
+  assert.ok(sidebarDomSrc.includes('status-loading-spinner'));
+  assert.ok(sidebarDomSrc.includes('status-task-running'));
+  assert.ok(sidebarDomSrc.includes('subagent-node'));
+});

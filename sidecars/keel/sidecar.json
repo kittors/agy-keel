@@ -4,7 +4,7 @@
     "main.ts"
   ],
   "env": {
-    "AGY_KEEL_VERSION": "0.2.0",
+    "AGY_KEEL_VERSION": "0.2.1",
     "NODE_USE_ENV_PROXY": "0"
   },
   "restart_policy": "always",

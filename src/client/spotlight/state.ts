@@ -81,7 +81,11 @@ export interface SpotlightRuntime {
   localRunningSince: Map<string, number>;
   localPausedElapsed: Map<string, number>;
   lastActiveSeenMs: Map<string, number>;
+  lastDomActiveSeenMs: Map<string, number>;
   domIdleObservedAt: Map<string, number>;
+  dockOrderTime: Map<string, number>;
+  dockEmptySinceMs: number;
+  styleInjected: boolean;
   activeObserved: Map<string, { startedAtMs: number; lastStatus: string }>;
   completedSessions: Map<string, CompletedSessionEntry>;
   ackedCompletedAt: Map<string, number>;
@@ -122,7 +126,11 @@ export const spRt: SpotlightRuntime = {
   localRunningSince: new Map(),
   localPausedElapsed: new Map(),
   lastActiveSeenMs: new Map(),
+  lastDomActiveSeenMs: new Map(),
   domIdleObservedAt: new Map(),
+  dockOrderTime: new Map(),
+  dockEmptySinceMs: 0,
+  styleInjected: false,
   activeObserved: new Map(),
   completedSessions: new Map(),
   ackedCompletedAt: new Map(),

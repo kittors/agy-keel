@@ -9,6 +9,8 @@ import {
 
 export const VALID_CONV_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{3,127}$/;
 const BG_TASK_ACTIVE_WINDOW_MS = 2 * 60 * 60 * 1000;
+const BG_TASK_NO_LOG_GRACE_MS = 15_000;
+const BG_TASK_IDLE_MAX_STALE_MS = 15 * 60 * 1000;
 const STALE_RUNNING_FALLBACK_MS = 25 * 60 * 1000;
 const SUBAGENT_NO_LOG_GRACE_MS = 15_000;
 export const COMPLETED_RETENTION_MS = 15 * 60 * 1000;
@@ -73,12 +75,23 @@ export function finalizeTranscriptState(
   }: FinalizeTranscriptOptions = {}
 ) {
   const turn = state.currentTurn;
+  const selfApiState = conversationId ? (apiMap?.get?.(conversationId)?.state?.runState || '') : '';
+  const apiIdleAndTurnDone = selfApiState === 'RUN_STATE_IDLE' && turn?.status === 'complete';
   let activeBgTaskCount = 0;
   let latestBgActivityMs = 0;
   for (const [taskId, meta] of state.activeBgTasks.entries()) {
+    const slashIdx = taskId.indexOf('/');
+    if (slashIdx > 0 && conversationId && taskId.slice(0, slashIdx) !== conversationId) continue;
     const logMtime = getTaskLogMtimeMs(appDataDir, conversationId, taskId);
-    const refMs = Math.max(Number(logMtime) || 0, Number(meta?.lastHeartbeatMs) || 0, Number(meta?.startedAtMs) || 0);
-    if (refMs > 0 && nowMs - refMs <= BG_TASK_ACTIVE_WINDOW_MS) {
+    const heartbeatMs = Number(meta?.lastHeartbeatMs) || 0;
+    const startedMs = Number(meta?.startedAtMs) || 0;
+    if (appDataDir && conversationId && logMtime === null) {
+      const noFreshHeartbeat = !heartbeatMs || nowMs - heartbeatMs > 2 * 60 * 1000;
+      if (startedMs > 0 && nowMs - startedMs > BG_TASK_NO_LOG_GRACE_MS && noFreshHeartbeat) continue;
+    }
+    const refMs = Math.max(Number(logMtime) || 0, heartbeatMs, startedMs);
+    const maxWindow = apiIdleAndTurnDone ? BG_TASK_IDLE_MAX_STALE_MS : BG_TASK_ACTIVE_WINDOW_MS;
+    if (refMs > 0 && nowMs - refMs <= maxWindow) {
       activeBgTaskCount++;
       if (refMs > latestBgActivityMs) latestBgActivityMs = refMs;
     }
@@ -179,6 +192,7 @@ export function finalizeTranscriptState(
     pendingAskSinceMs,
     backgroundTasks: activeBgTaskCount,
     subagents: activeSubagentCount,
+    knownSubagentIds: state.knownSubagentIds,
     waitingForInput: status === 'waiting',
     lastActivityAtMs: effectiveUpdatedAtMs,
     fallbackTokens: {

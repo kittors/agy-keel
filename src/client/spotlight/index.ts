@@ -60,7 +60,7 @@ if (spRt.api) {
       if (nowMs - entry.completedAtMs > SP_COMPLETED_TTL_MS) { spRt.completedSessions.delete(id); dirty = true; }
     }
     if (dirty) spPersistCompleted();
-    for (const map of [spRt.domIdleObservedAt, spRt.localRunningSince, spRt.localPausedElapsed, spRt.activeObserved] as Array<Map<string, unknown>>) {
+    for (const map of [spRt.domIdleObservedAt, spRt.localRunningSince, spRt.localPausedElapsed, spRt.activeObserved, spRt.lastDomActiveSeenMs, spRt.dockOrderTime] as Array<Map<string, unknown>>) {
       for (const id of map.keys()) if (!spRt.sessionMap.has(id) && !visibleIds.has(id)) map.delete(id);
     }
     if (spRt.requestedTelemetryIds.size > 120) spRt.requestedTelemetryIds.clear();
@@ -70,7 +70,10 @@ if (spRt.api) {
   const syncAll = (): void => {
     if (spRt.destroyed) return;
     const cfg = spGetCfg();
-    api.injectStyle(SP_STYLE_ID, buildSpotlightStyles());
+    if (!spRt.styleInjected || !document.getElementById(SP_STYLE_ID)) {
+      api.injectStyle(SP_STYLE_ID, buildSpotlightStyles());
+      spRt.styleInjected = true;
+    }
     const styleName = ['pill', 'aurora', 'subtle'].includes(cfg.highlightStyle) ? cfg.highlightStyle : 'pill';
     if (document.documentElement.getAttribute('data-agy-sp-style') !== styleName) {
       document.documentElement.setAttribute('data-agy-sp-style', styleName);
@@ -81,29 +84,40 @@ if (spRt.api) {
     const rows = findSidebarRows();
     if (rows.length > 0) spSyncOpaqueSidebarBase(rows[0], false);
 
-    const resolvedById = new Map<string, SpotlightSession>();
-    const visibleIds = new Set<string>();
+    const rowEntries: Array<{ row: Element; id: string; indicator: ReturnType<typeof findNativeActivityIndicator> }> = [];
+    const primaryById = new Map<string, { row: Element; indicator: ReturnType<typeof findNativeActivityIndicator> }>();
     for (const row of rows) {
       if (!cfg.enabled) { clearRow(row); continue; }
       const id = getRowConversationId(row);
       if (!id) continue;
-      visibleIds.add(id);
+      const indicator = findNativeActivityIndicator(row);
+      rowEntries.push({ row, id, indicator });
+      const prev = primaryById.get(id);
+      if (!prev || (!prev.indicator && indicator)) primaryById.set(id, { row, indicator });
+    }
+
+    const resolvedById = new Map<string, SpotlightSession>();
+    const visibleIds = new Set<string>(primaryById.keys());
+    for (const [id, primary] of primaryById.entries()) {
+      resolvedById.set(id, resolveRowSession(primary.row, id, nowMs, primary.indicator, cfg));
+    }
+
+    for (const { row, id, indicator } of rowEntries) {
+      const session = resolvedById.get(id);
+      if (!session) continue;
       const isCurrentRow = Boolean((currentId && id === currentId) || row.classList?.contains('bg-sidebar-secondary'));
       if (isCurrentRow) {
         if (row.getAttribute('data-agy-sp-current') !== 'true') row.setAttribute('data-agy-sp-current', 'true');
-      } else {
+      } else if (row.hasAttribute('data-agy-sp-current')) {
         row.removeAttribute('data-agy-sp-current');
       }
-      const indicator = findNativeActivityIndicator(row);
-      const session = resolveRowSession(row, id, nowMs, indicator, cfg);
-      resolvedById.set(id, session);
       const isHighlighted = ['running', 'waiting', 'cancelling', 'completed'].includes(session.status);
       if (isHighlighted) {
         if (row.getAttribute('data-agy-sp-running') !== 'true') row.setAttribute('data-agy-sp-running', 'true');
         if (row.getAttribute('data-agy-sp-status') !== session.status) row.setAttribute('data-agy-sp-status', session.status);
       } else {
-        row.removeAttribute('data-agy-sp-running');
-        row.removeAttribute('data-agy-sp-status');
+        if (row.hasAttribute('data-agy-sp-running')) row.removeAttribute('data-agy-sp-running');
+        if (row.hasAttribute('data-agy-sp-status')) row.removeAttribute('data-agy-sp-status');
       }
       upsertInlineTimer(row, session, nowMs, indicator?.el || null, cfg);
     }
@@ -248,6 +262,10 @@ if (spRt.api) {
       document.documentElement.style.removeProperty('--agy-sp-opaque-base');
       document.documentElement.removeAttribute('data-agy-sp-style');
       for (const row of findSidebarRows()) clearRow(row);
+      spRt.styleInjected = false;
+      spRt.lastDomActiveSeenMs.clear();
+      spRt.dockOrderTime.clear();
+      spRt.dockEmptySinceMs = 0;
       api.injectStyle(SP_STYLE_ID, '');
     }
   });

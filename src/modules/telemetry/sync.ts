@@ -277,7 +277,8 @@ export function getWaitingStep(conversationsDir: string, conversationId: string)
   try {
     srcDb = new DatabaseSync(dbPath, { readOnly: true });
     srcDb.exec('PRAGMA query_only=ON; PRAGMA busy_timeout=150; PRAGMA cache_size=-128; PRAGMA mmap_size=0;');
-    const wRow = srcDb.prepare('SELECT idx, metadata FROM steps WHERE status = 9 ORDER BY idx DESC LIMIT 1').get();
+    const recent = srcDb.prepare('SELECT idx, status, metadata FROM steps ORDER BY idx DESC LIMIT 4').all();
+    const wRow = recent.find(r => Number(r.status) === 9);
     if (!wRow) return null;
     return { idx: Number(wRow.idx), startedAtMs: decodeStepMetaStartedMs(wRow.metadata as Uint8Array | null) };
   } catch {

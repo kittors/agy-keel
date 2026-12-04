@@ -81,7 +81,7 @@ export function readConversationSummaryIndex(
   }
 
   const cached = cacheByDir.get(appDataDir);
-  if (cached && (cached.sig === sig || nowMs - cached.ts < INDEX_TTL_MS)) return cached.map;
+  if (cached && cached.sig === sig) return cached.map;
 
   const map = new Map<string, ConversationSummaryRecord>();
   const projectNameById = new Map<string, string>();
@@ -96,11 +96,37 @@ export function readConversationSummaryIndex(
     const rows = db.prepare(`
       SELECT conversation_id, title, preview, workspace_uris, project_id, parent_conversation_id, status, last_modified_time
       FROM conversation_summaries
+      WHERE parent_conversation_id IS NULL OR parent_conversation_id = ''
       ORDER BY last_modified_time DESC
       LIMIT ?
     `).all(limit);
 
     const seenRowIds = new Set(rows.map(r => String(r.conversation_id || '')).filter(Boolean));
+    try {
+      const subRows = db.prepare(`
+        SELECT conversation_id, parent_conversation_id, status, last_modified_time
+        FROM conversation_summaries
+        WHERE parent_conversation_id IS NOT NULL AND parent_conversation_id != ''
+        ORDER BY last_modified_time DESC
+        LIMIT 1200
+      `).all();
+      for (const sr of subRows) {
+        const cid = String(sr?.conversation_id || '').trim();
+        const pid = String(sr?.parent_conversation_id || '').trim();
+        if (!cid || !pid || seenRowIds.has(cid)) continue;
+        seenRowIds.add(cid);
+        map.set(cid, {
+          id: cid,
+          title: '',
+          projectId: '',
+          projectName: '',
+          workspacePaths: [],
+          parentId: pid,
+          status: String(sr.status || '').trim(),
+          updatedAtMs: parseSqlDateMs(String(sr.last_modified_time || ''))
+        });
+      }
+    } catch {}
     try {
       const projRows = db.prepare(`
         SELECT conversation_id, title, preview, workspace_uris, project_id, parent_conversation_id, status, last_modified_time

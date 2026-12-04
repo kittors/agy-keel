@@ -3,11 +3,14 @@ import { closeSync, openSync, readSync } from 'node:fs';
 const CHUNK_READ_SIZE = 64 * 1024;
 const SHARED_READ_BUF = Buffer.allocUnsafe(CHUNK_READ_SIZE);
 
-const BG_TASK_START_RE = /(?:Background task started with ID|background task with task id):\s*["']?([^\s.,;)"']+)["']?/i;
-const BG_TASK_DESC_RE = /Task Description:\s*([^\r\n]+)/i;
-const BG_TASK_STATUS_RUN_RE = /Task:\s*([^\s.,;)"']+)\s*\r?\nStatus:\s*RUNNING\b/i;
-const BG_TASK_STATUS_END_RE = /Task:\s*([^\s.,;)"']+)\s*\r?\nStatus:\s*(?:DONE|COMPLETED|FAILED|CANCELLED|CANCELED|KILLED|EXITED|STOPPED)\b/i;
-const BG_TASK_END_RE = /(?:Background task|Task(?:\s+id)?|Command)\s+["']?([^\s.,;)"']+)["']?\s+(?:completed|finished|exited|failed|was canceled|cancelled|terminated|stopped)/gi;
+const VALID_BG_TASK_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_/-]{1,127}$/;
+const BG_CAPABLE_TOOLS = new Set(['run_command', 'schedule', 'run_workflow']);
+const BG_TASK_START_RE = /(?:^|\n)(?:Tool is running as a background task with task id|Background task started with ID):\s*([a-zA-Z0-9][a-zA-Z0-9_/-]{1,127})(?=[ \t\r\n]|$)/i;
+const BG_TASK_DESC_RE = /(?:^|\n)Task Description:\s*([^\r\n]+)/i;
+const BG_TASK_STATUS_RUN_RE = /(?:^|\n)Task:\s*([a-zA-Z0-9][a-zA-Z0-9_/-]{1,127})[ \t]*\r?\nStatus:\s*RUNNING\b/i;
+const BG_TASK_STATUS_END_RE = /(?:^|\n)Task:\s*([a-zA-Z0-9][a-zA-Z0-9_/-]{1,127})[ \t]*\r?\nStatus:\s*(?:DONE|COMPLETED|FAILED|CANCELLED|CANCELED|KILLED|EXITED|STOPPED)\b/i;
+const BG_TASK_END_RE = /(?:Background task|Task(?:\s+id)?|Command)\s+["']?([a-zA-Z0-9][a-zA-Z0-9_/-]{1,127})["']?\s+(?:completed|finished|exited|failed|was canceled|cancelled|terminated|stopped)/gi;
+const COMPLETED_HEADER_RE = /(?:^|\n)Completed At:/i;
 const BG_STILL_RUNNING_RE = /(?:Background command|Task(?:\s+id)?[^\r\n]*)\s+is still running/i;
 const SUBAGENT_START_RE = /conversationId["':=\s]+([a-zA-Z0-9_-]{8,64})/i;
 const SUBAGENT_END_RE = /Subagent\s+([a-zA-Z0-9_-]{8,64})\s+(?:completed|finished|failed|stopped)/i;
@@ -41,11 +44,15 @@ export interface TranscriptState {
   cacheReadTokens: number;
   outputTokens: number;
   requestCount: number;
+  sawPlannerToolCall: boolean;
   daemonStepIndices: Set<number>;
+  bgCapableStepIndices: Set<number>;
+  manageTaskStepIndices: Set<number>;
   subagentCallStepIndices: Set<number>;
   pendingAskSteps: Map<number, { startedAtMs: number; turnNumber: number }>;
   activeBgTasks: Map<string, { startedAtMs: number; lastHeartbeatMs?: number; turnNumber: number; desc?: string }>;
   activeSubagents: Map<string, { startedAtMs: number; turnNumber: number }>;
+  knownSubagentIds: Set<string>;
 }
 
 export function parseIsoMs(raw: unknown): number | null {
@@ -98,11 +105,15 @@ export function createTranscriptState(): TranscriptState {
     cacheReadTokens: 0,
     outputTokens: 0,
     requestCount: 0,
+    sawPlannerToolCall: false,
     daemonStepIndices: new Set(),
+    bgCapableStepIndices: new Set(),
+    manageTaskStepIndices: new Set(),
     subagentCallStepIndices: new Set(),
     pendingAskSteps: new Map(),
     activeBgTasks: new Map(),
-    activeSubagents: new Map()
+    activeSubagents: new Map(),
+    knownSubagentIds: new Set()
   };
 }
 
@@ -127,6 +138,14 @@ interface RawStep {
   tool_calls?: Array<{ name?: string; args?: Record<string, unknown> }>;
 }
 
+function deleteBgTask(state: TranscriptState, tid: string): void {
+  if (!tid) return;
+  state.activeBgTasks.delete(tid);
+  for (const k of [...state.activeBgTasks.keys()]) {
+    if (k === tid || k.endsWith(`/${tid}`)) state.activeBgTasks.delete(k);
+  }
+}
+
 function trackBackgroundLifecycle(
   state: TranscriptState,
   step: RawStep,
@@ -136,7 +155,6 @@ function trackBackgroundLifecycle(
 ): void {
   const content = typeof step.content === 'string' ? step.content : '';
   if (!content) return;
-
   if (step.type === 'SYSTEM_MESSAGE' && SERVER_RESTART_STOP_RE.test(content)) {
     state.activeBgTasks.clear();
     state.activeSubagents.clear();
@@ -145,70 +163,65 @@ function trackBackgroundLifecycle(
 
   const stepIdx = typeof step.step_index === 'number' ? step.step_index : -1;
   if (step.type === 'GENERIC' && (step.status === 'RUNNING' || step.status === 'DONE')) {
-    if (state.daemonStepIndices.has(stepIdx)) {
-      state.daemonStepIndices.delete(stepIdx);
-    } else {
-      const m = content.match(BG_TASK_START_RE);
-      if (m?.[1]) {
-        const desc = (content.match(BG_TASK_DESC_RE)?.[1] || '').trim().slice(0, 80);
-        state.activeBgTasks.set(m[1].trim(), { startedAtMs: stepCreatedMs ?? fallbackMs, turnNumber, desc });
-      }
-      const stRun = content.match(BG_TASK_STATUS_RUN_RE);
-      if (stRun?.[1]) {
-        const tid = stRun[1].trim();
-        const prev = state.activeBgTasks.get(tid);
-        if (prev) state.activeBgTasks.set(tid, { ...prev, lastHeartbeatMs: stepCreatedMs ?? fallbackMs });
-        else state.activeBgTasks.set(tid, { startedAtMs: stepCreatedMs ?? fallbackMs, lastHeartbeatMs: stepCreatedMs ?? fallbackMs, turnNumber });
-      }
-      const stEnd = content.match(BG_TASK_STATUS_END_RE);
-      if (stEnd?.[1]) {
-        const tid = stEnd[1].trim();
-        state.activeBgTasks.delete(tid);
-        for (const k of [...state.activeBgTasks.keys()]) {
-          if (k === tid || k.endsWith(`/${tid}`)) state.activeBgTasks.delete(k);
+    const isDaemon = state.daemonStepIndices.delete(stepIdx);
+    const isBgCapable = state.bgCapableStepIndices.delete(stepIdx);
+    const isManageTask = state.manageTaskStepIndices.delete(stepIdx);
+    if (!isDaemon) {
+      const hasCompletedHdr = COMPLETED_HEADER_RE.test(content.slice(0, 200));
+      if (step.status === 'RUNNING' && !hasCompletedHdr && (!state.sawPlannerToolCall || stepIdx < 0 || isBgCapable)) {
+        const tid = content.match(BG_TASK_START_RE)?.[1]?.trim() || '';
+        if (tid && VALID_BG_TASK_ID_RE.test(tid)) {
+          const desc = (content.match(BG_TASK_DESC_RE)?.[1] || '').trim().slice(0, 80);
+          state.activeBgTasks.set(tid, { startedAtMs: stepCreatedMs ?? fallbackMs, turnNumber, desc });
         }
+      }
+      if (!state.sawPlannerToolCall || stepIdx < 0 || isManageTask) {
+        const runTid = content.match(BG_TASK_STATUS_RUN_RE)?.[1]?.trim() || '';
+        if (runTid && VALID_BG_TASK_ID_RE.test(runTid)) {
+          const prev = state.activeBgTasks.get(runTid);
+          const ts = stepCreatedMs ?? fallbackMs;
+          state.activeBgTasks.set(runTid, prev ? { ...prev, lastHeartbeatMs: ts } : { startedAtMs: ts, lastHeartbeatMs: ts, turnNumber });
+        }
+        const endTid = content.match(BG_TASK_STATUS_END_RE)?.[1]?.trim() || '';
+        if (endTid && VALID_BG_TASK_ID_RE.test(endTid)) deleteBgTask(state, endTid);
       }
     }
   }
 
-  if (step.type === 'GENERIC' && state.subagentCallStepIndices.has(stepIdx)) {
-    state.subagentCallStepIndices.delete(stepIdx);
-    const m = content.match(SUBAGENT_START_RE);
-    if (m?.[1]) state.activeSubagents.set(m[1].trim(), { startedAtMs: stepCreatedMs ?? fallbackMs, turnNumber });
+  if (step.type === 'GENERIC' && state.subagentCallStepIndices.delete(stepIdx)) {
+    const subId = content.match(SUBAGENT_START_RE)?.[1]?.trim() || '';
+    if (subId) {
+      state.activeSubagents.set(subId, { startedAtMs: stepCreatedMs ?? fallbackMs, turnNumber });
+      if (state.knownSubagentIds.size < 512) state.knownSubagentIds.add(subId);
+    }
   }
 
   if (step.type === 'SYSTEM_MESSAGE' || (step.type === 'GENERIC' && /was canceled|cancelled/i.test(content))) {
     BG_TASK_END_RE.lastIndex = 0;
-    let m: RegExpExecArray | null;
-    while ((m = BG_TASK_END_RE.exec(content)) !== null) {
-      if (m[1]) state.activeBgTasks.delete(m[1].trim());
+    for (let m: RegExpExecArray | null; (m = BG_TASK_END_RE.exec(content)) !== null;) {
+      if (m[1]) deleteBgTask(state, m[1].trim());
     }
   }
 
   if (step.type === 'SYSTEM_MESSAGE') {
     const isStillRunning = BG_STILL_RUNNING_RE.test(content);
     SYSTEM_SENDER_RE.lastIndex = 0;
-    let sm: RegExpExecArray | null;
-    while ((sm = SYSTEM_SENDER_RE.exec(content)) !== null) {
+    for (let sm: RegExpExecArray | null; (sm = SYSTEM_SENDER_RE.exec(content)) !== null;) {
       const sender = sm[1]?.trim();
       if (!sender) continue;
-      if (state.activeBgTasks.has(sender)) {
-        if (isStillRunning) {
-          const prev = state.activeBgTasks.get(sender)!;
-          state.activeBgTasks.set(sender, { ...prev, lastHeartbeatMs: stepCreatedMs ?? fallbackMs });
-        } else {
-          state.activeBgTasks.delete(sender);
-        }
+      const prev = state.activeBgTasks.get(sender);
+      if (prev) {
+        if (isStillRunning) state.activeBgTasks.set(sender, { ...prev, lastHeartbeatMs: stepCreatedMs ?? fallbackMs });
+        else state.activeBgTasks.delete(sender);
       }
-      if (state.activeSubagents.has(sender)) state.activeSubagents.delete(sender);
+      state.activeSubagents.delete(sender);
     }
     SUBAGENT_ERROR_ID_RE.lastIndex = 0;
-    let em: RegExpExecArray | null;
-    while ((em = SUBAGENT_ERROR_ID_RE.exec(content)) !== null) {
+    for (let em: RegExpExecArray | null; (em = SUBAGENT_ERROR_ID_RE.exec(content)) !== null;) {
       if (em[1]) state.activeSubagents.delete(em[1].trim());
     }
-    const subEnd = content.match(SUBAGENT_END_RE);
-    if (subEnd?.[1]) state.activeSubagents.delete(subEnd[1].trim());
+    const subEnd = content.match(SUBAGENT_END_RE)?.[1]?.trim();
+    if (subEnd) state.activeSubagents.delete(subEnd);
   }
 }
 
@@ -220,6 +233,8 @@ function applyStep(state: TranscriptState, step: RawStep, { fallbackMs, lang }: 
   const stepIdx = typeof step.step_index === 'number' && Number.isInteger(step.step_index) ? step.step_index : null;
   if (stepIdx !== null) {
     pruneOldIndices(state.daemonStepIndices, stepIdx);
+    pruneOldIndices(state.bgCapableStepIndices, stepIdx);
+    pruneOldIndices(state.manageTaskStepIndices, stepIdx);
     pruneOldIndices(state.subagentCallStepIndices, stepIdx);
   }
 
@@ -286,23 +301,20 @@ function applyStep(state: TranscriptState, step: RawStep, { fallbackMs, lang }: 
     if (preview) turn.assistantPreview = preview.slice(0, 200);
 
     if (calls.length > 0) {
+      state.sawPlannerToolCall = true;
       if (stepIdx !== null) {
         for (let i = 0; i < calls.length; i++) {
           const call = calls[i];
           const resIdx = stepIdx + 1 + i;
           if (isDaemonToolArg(call)) state.daemonStepIndices.add(resIdx);
+          else if (call?.name && BG_CAPABLE_TOOLS.has(call.name)) state.bgCapableStepIndices.add(resIdx);
+          if (call?.name === 'manage_task') state.manageTaskStepIndices.add(resIdx);
           if (call?.name === 'invoke_subagent') state.subagentCallStepIndices.add(resIdx);
           if (call?.name === 'ask_question') {
             state.pendingAskSteps.set(resIdx, { startedAtMs: stepCreatedMs ?? fallbackMs, turnNumber: turn.turnNumber });
           }
           if (call?.name === 'manage_task' && call?.args?.Action === 'kill' && typeof call?.args?.TaskId === 'string') {
-            const killId = call.args.TaskId.trim();
-            if (killId) {
-              state.activeBgTasks.delete(killId);
-              for (const k of [...state.activeBgTasks.keys()]) {
-                if (k === killId || k.endsWith(`/${killId}`)) state.activeBgTasks.delete(k);
-              }
-            }
+            deleteBgTask(state, call.args.TaskId.trim());
           }
           if (call?.name === 'manage_subagents') {
             if (call?.args?.Action === 'kill_all') state.activeSubagents.clear();

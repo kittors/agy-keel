@@ -25,8 +25,18 @@ const API_BACKOFF_MAX_MS = 30_000;
 interface OfficialConversation {
   id?: string;
   conversationId?: string;
+  parentId?: string;
+  parentConversationId?: string;
   state?: { runState?: string; updateTime?: string; summary?: string };
-  metadata?: { createTime?: string; projectId?: string; workspaceId?: string; workspaceName?: string };
+  metadata?: {
+    createTime?: string;
+    projectId?: string;
+    workspaceId?: string;
+    workspaceName?: string;
+    parentId?: string;
+    parentConversationId?: string;
+    isSubagent?: boolean;
+  };
   annotations?: { title?: string; projectName?: string };
 }
 
@@ -141,7 +151,7 @@ export function createSessionTracker({
 
   async function resolveOfficialApi(nowMs: number, forceApi: boolean) {
     const hasCache = lastGoodApi.fetchedAtMs > 0;
-    const ttl = lastGoodApi.hadActive ? 5000 : 18_000;
+    const ttl = lastGoodApi.hadActive ? 4000 : 6000;
     if (!forceApi && hasCache && nowMs - lastGoodApi.fetchedAtMs < ttl) {
       return { available: true, conversations: lastGoodApi.conversations };
     }
@@ -185,9 +195,29 @@ export function createSessionTracker({
       if (nowMs - rec.completedAtMs > COMPLETED_RETENTION_MS) completedRecords.delete(cid);
     }
 
+    const knownSubagentIds = new Set<string>();
+    for (const rec of summaryIndex.values()) {
+      if (rec.parentId) knownSubagentIds.add(rec.id);
+    }
+    for (const cached of transcriptCache.values()) {
+      for (const sid of cached.state.knownSubagentIds) knownSubagentIds.add(sid);
+    }
+    const isSubagent = (id: string, apiConv: OfficialConversation | null): boolean => Boolean(
+      knownSubagentIds.has(id)
+      || summaryIndex.get(id)?.parentId
+      || apiConv?.parentId
+      || apiConv?.parentConversationId
+      || apiConv?.metadata?.parentId
+      || apiConv?.metadata?.parentConversationId
+      || apiConv?.metadata?.isSubagent
+    );
+
+    const hasSummaryDb = summaryIndex.size > 0;
     const fallbackBrainIds = apiResult.available
       ? []
-      : scanRecentBrainIds(maxSessions).map(f => f.id).filter(id => !summaryIndex.get(id)?.parentId);
+      : scanRecentBrainIds(maxSessions)
+        .map(f => f.id)
+        .filter(id => !isSubagent(id, null) && (!hasSummaryDb || summaryIndex.has(id)));
     const idSet = apiResult.available
       ? new Set([...apiMap.keys(), ...completedRecords.keys(), ...prevActiveSessions.keys(), ...priorityTelemetryIds])
       : new Set([...fallbackBrainIds, ...completedRecords.keys(), ...priorityTelemetryIds]);
@@ -196,12 +226,21 @@ export function createSessionTracker({
     for (const id of idSet) {
       const apiConv = apiMap.get(id) || null;
       const summaryMeta = summaryIndex.get(id) || null;
+      if (isSubagent(id, apiConv)) {
+        prevActiveSessions.delete(id);
+        completedRecords.delete(id);
+        priorityTelemetryIds.delete(id);
+        continue;
+      }
       const apiRunState = apiConv?.state?.runState || '';
       const apiUpdateMs = parseIsoMs(apiConv?.state?.updateTime);
       const apiCreateMs = parseIsoMs(apiConv?.metadata?.createTime);
       if (priorityTelemetryIds.has(id)) priorityTelemetryIds.delete(id);
 
       const parsed = readIncremental(id, nowMs, lang, apiMap);
+      if (parsed?.knownSubagentIds) {
+        for (const sid of parsed.knownSubagentIds) knownSubagentIds.add(sid);
+      }
       if (!parsed && !apiConv) continue;
 
       const hasBgWork = (parsed?.backgroundTasks || 0) > 0 || (parsed?.subagents || 0) > 0;
@@ -237,16 +276,17 @@ export function createSessionTracker({
         }
       }
 
+      const prevActive = prevActiveSessions.get(id);
+      const stableStartMs = parsed?.lastTurnStartedAtMs || prevActive?.startedAtMs || (elapsedSec > 0 ? nowMs - elapsedSec * 1000 : nowMs);
       if (status === 'running' || status === 'waiting') {
-        prevActiveSessions.set(id, { startedAtMs: parsed?.lastTurnStartedAtMs || nowMs, lastStatus: status });
+        prevActiveSessions.set(id, { startedAtMs: stableStartMs, lastStatus: status });
         completedRecords.delete(id);
       } else {
-        const prev = prevActiveSessions.get(id);
-        if (prev) {
+        if (prevActive) {
           prevActiveSessions.delete(id);
           completedRecords.set(id, {
             completedAtMs: parsed?.lastTurnCompletedAtMs || nowMs,
-            elapsedSec: elapsedSec || Math.floor(Math.max(0, nowMs - prev.startedAtMs) / 1000)
+            elapsedSec: elapsedSec || Math.floor(Math.max(0, nowMs - prevActive.startedAtMs) / 1000)
           });
         }
         const comp = completedRecords.get(id);
@@ -264,9 +304,7 @@ export function createSessionTracker({
       const projectName = String(apiConv?.annotations?.projectName || apiConv?.metadata?.workspaceName || summaryMeta?.projectName || '').trim();
       const workspacePaths = Array.isArray(summaryMeta?.workspacePaths) ? summaryMeta.workspacePaths : [];
       const isRunningLike = status === 'running' || status === 'waiting';
-      const activeTurnStartedAtMs = isRunningLike
-        ? (parsed?.lastTurnStartedAtMs || (elapsedSec > 0 ? nowMs - elapsedSec * 1000 : nowMs))
-        : null;
+      const activeTurnStartedAtMs = isRunningLike ? stableStartMs : null;
       const pausedElapsedMs = status === 'waiting' ? elapsedSec * 1000 : null;
       const compRec = completedRecords.get(id);
       const completedAtMs = status === 'completed'
@@ -309,8 +347,14 @@ export function createSessionTracker({
       });
     }
 
+    const filtered = sessions.filter(s => {
+      if (!knownSubagentIds.has(s.id)) return true;
+      prevActiveSessions.delete(s.id);
+      completedRecords.delete(s.id);
+      return false;
+    });
     const rank: Record<string, number> = { waiting: 0, running: 1, completed: 2, idle: 3 };
-    sessions.sort((a, b) => {
+    filtered.sort((a, b) => {
       const rDiff = (rank[String(a.status)] ?? 9) - (rank[String(b.status)] ?? 9);
       if (rDiff !== 0) return rDiff;
       return Number(b.lastActivityAtMs || 0) - Number(a.lastActivityAtMs || 0);
@@ -320,12 +364,12 @@ export function createSessionTracker({
       updatedAtMs: nowMs,
       apiAvailable: apiResult.available,
       counts: {
-        active: sessions.filter(s => s.status === 'running' || s.status === 'waiting').length,
-        waiting: sessions.filter(s => s.status === 'waiting').length,
-        completed: sessions.filter(s => s.status === 'completed').length,
-        total: sessions.length
+        active: filtered.filter(s => s.status === 'running' || s.status === 'waiting').length,
+        waiting: filtered.filter(s => s.status === 'waiting').length,
+        completed: filtered.filter(s => s.status === 'completed').length,
+        total: filtered.length
       },
-      sessions: sessions.slice(0, maxSessions)
+      sessions: filtered.slice(0, maxSessions)
     };
   }
 

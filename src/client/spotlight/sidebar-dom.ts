@@ -34,6 +34,8 @@ export function findNativeRelativeAgeEl(row: Element | null): Element | null {
 
 export function findNativeUnreadDotEl(row: Element | null): Element | null {
   if (!row || typeof row.querySelectorAll !== 'function') return null;
+  const direct = row.querySelector('[data-testid="status-unread-dot"]');
+  if (direct && !direct.closest?.(`[${SP_EXT_ATTR}]`)) return direct;
   const rowRect = row.getBoundingClientRect?.() || null;
   for (const el of row.querySelectorAll('span, div')) {
     if (el.closest?.(`[${SP_EXT_ATTR}], [data-agy-powertools-root], .agy-row-actions`)) continue;
@@ -69,18 +71,15 @@ function isTerminalStatusSvg(svg: Element): boolean {
     const dAll = `${paths[0].getAttribute('d') || ''} ${paths[1].getAttribute('d') || ''}`;
     if (/[ML]\s*4\b[\s\S]*17/i.test(dAll) || /[ML]\s*12\b[\s\S]*19/i.test(dAll)) return true;
   }
-  const vb = String(svg.getAttribute('viewBox') || '').trim();
-  if (paths.length === 1 && vb === '0 -960 960 960') {
-    const d = String(paths[0].getAttribute('d') || '');
-    if (d && !/M480-189\.23|M620-471\.54|M480-256\.16/.test(d)) return true;
-  }
   return false;
 }
 
 export function findNativeActivityIndicator(row: Element | null): NativeIndicator | null {
   if (!row || typeof row.querySelectorAll !== 'function') return null;
-  const marked = row.querySelector('[data-agy-sb-native-spinner="true"]');
-  if (marked && !marked.closest(`[${SP_EXT_ATTR}]`)) return { el: marked, kind: 'spinner' };
+  const spinner = row.querySelector('[data-testid="status-loading-spinner"], [data-agy-sb-native-spinner="true"]');
+  if (spinner && !spinner.closest(`[${SP_EXT_ATTR}]`)) return { el: spinner, kind: 'spinner' };
+  const bgTask = row.querySelector('[data-testid="status-task-running"]');
+  if (bgTask && !bgTask.closest(`[${SP_EXT_ATTR}]`)) return { el: bgTask, kind: 'background' };
 
   const rowRect = row.getBoundingClientRect?.() || null;
   const candidates = [...row.querySelectorAll('*')];
@@ -200,22 +199,31 @@ export function restoreSuppressedNativeTips(): void {
   spRt.suppressedTips.clear();
 }
 
+function isExcludedRow(el: Element): boolean {
+  return Boolean(el.closest?.(`[${SP_EXT_ATTR}="${spRt.extId}"], [data-testid="subagent-node"], [data-testid*="subagent"]`));
+}
+
 export function findSidebarRows(): Element[] {
   const rows = new Set<Element>();
-  for (const el of document.querySelectorAll('.agy-sidebar-row')) {
-    if (!el.closest?.(`[${SP_EXT_ATTR}="${spRt.extId}"]`)) rows.add(el);
+  for (const el of document.querySelectorAll('[data-testid="conversation-row-sidebar"], .agy-sidebar-row')) {
+    if (!isExcludedRow(el)) rows.add(el);
   }
-  for (const link of document.querySelectorAll('a[href^="/c/"]')) {
-    if (link.closest?.(`[${SP_EXT_ATTR}="${spRt.extId}"]`)) continue;
-    const container = link.closest('.agy-sidebar-row, [data-agy-spotlight-row], li, [role="listitem"]') || link;
-    if (container && !container.closest?.(`[${SP_EXT_ATTR}="${spRt.extId}"]`)) rows.add(container);
+  if (rows.size === 0) {
+    const scope = document.querySelector('[data-testid="conversation-list-sidebar"], [data-testid="sidebar"], aside, nav, [role="navigation"]');
+    if (scope) {
+      for (const link of scope.querySelectorAll('a[href^="/c/"]')) {
+        if (isExcludedRow(link)) continue;
+        const container = link.closest('.agy-sidebar-row, [data-agy-spotlight-row], li, [role="listitem"]') || link;
+        if (container && !isExcludedRow(container)) rows.add(container);
+      }
+    }
   }
   return [...rows];
 }
 
 export function getRowConversationId(row: Element | null): string {
   if (!row) return '';
-  const attrId = row.getAttribute('data-conversation-id') || row.getAttribute('data-agy-conversation-id');
+  const attrId = row.getAttribute('data-cascade-id') || row.getAttribute('data-conversation-id') || row.getAttribute('data-agy-conversation-id');
   if (attrId) return attrId.trim();
   const link = row.matches?.('a[href^="/c/"]') ? row : row.querySelector?.('a[href^="/c/"]');
   return spExtractConversationId(link?.getAttribute?.('href') || '');

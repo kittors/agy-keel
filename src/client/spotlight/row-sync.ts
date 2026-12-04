@@ -31,18 +31,27 @@ export function resolveRowSession(
   const domWaiting = sbState === 'waiting';
   const backendTrustedOverIdleAge = Boolean(fromBackend && (fromBackend.runStateSource === 'api' || fromBackend.status === 'waiting' || fromBackend.activityKind === 'subagent' || fromBackend.activityKind === 'background'));
   const backendActive = Boolean(fromBackend && ['running', 'waiting', 'cancelling'].includes(fromBackend.status) && (!nativeShowsIdleAge || backendTrustedOverIdleAge));
+  const nativeUnreadDot = !domRunning && !domWaiting ? findNativeUnreadDotEl(row) : null;
 
+  if (domRunning || domWaiting) spRt.lastDomActiveSeenMs.set(id, nowMs);
   let isRunning = domRunning || domWaiting || backendActive;
   if (isRunning) {
     spRt.lastActiveSeenMs.set(id, nowMs);
     spRt.domIdleObservedAt.delete(id);
   } else {
     const lastSeen = spRt.lastActiveSeenMs.get(id) || 0;
-    if (!nativeShowsIdleAge && fromBackend?.runStateSource !== 'api' && lastSeen > 0 && nowMs - lastSeen <= SP_IDLE_GRACE_MS) {
+    const lastDomSeen = spRt.lastDomActiveSeenMs.get(id) || 0;
+    const domRecentlyActive = lastDomSeen > 0 && nowMs - lastDomSeen <= SP_IDLE_GRACE_MS;
+    const canHoldGrace = !nativeShowsIdleAge && !nativeUnreadDot && (
+      domRecentlyActive
+      || (fromBackend?.runStateSource !== 'api' && lastSeen > 0 && nowMs - lastSeen <= SP_IDLE_GRACE_MS)
+    );
+    if (canHoldGrace) {
       isRunning = true;
       spRt.domIdleObservedAt.delete(id);
     } else {
       spRt.lastActiveSeenMs.delete(id);
+      spRt.lastDomActiveSeenMs.delete(id);
       if (nativeShowsIdleAge) spRt.domIdleObservedAt.set(id, fromBackend?.updatedAtMs || 0);
     }
   }
@@ -57,11 +66,10 @@ export function resolveRowSession(
     ? (status === 'waiting' ? 'waiting' : (fromBackend?.activityKind && fromBackend.activityKind !== 'idle' ? fromBackend.activityKind : (indicator?.kind === 'background' ? 'background' : 'main')))
     : 'idle';
 
+  const backendStartMs = backendActive ? (fromBackend?.activeTurnStartedAtMs || fromBackend?.lastTurnStartedAtMs || null) : null;
   if (isRunning) {
-    const started = fromBackend?.activeTurnStartedAtMs || fromBackend?.lastTurnStartedAtMs || spRt.localRunningSince.get(id) || nowMs;
-    if (fromBackend?.activeTurnStartedAtMs) spRt.localRunningSince.set(id, fromBackend.activeTurnStartedAtMs);
-    else if (fromBackend?.lastTurnStartedAtMs) spRt.localRunningSince.set(id, fromBackend.lastTurnStartedAtMs);
-    else if (!spRt.localRunningSince.has(id)) spRt.localRunningSince.set(id, nowMs);
+    const started = backendStartMs || spRt.localRunningSince.get(id) || nowMs;
+    spRt.localRunningSince.set(id, started);
     spRt.activeObserved.set(id, { startedAtMs: started, lastStatus: status });
     if (spRt.completedSessions.delete(id)) spPersistCompleted();
   } else {
@@ -104,7 +112,7 @@ export function resolveRowSession(
   }
   if (!isRunning && completedEntry) status = 'completed';
 
-  const activeTurnStartedAtMs = isRunning ? (fromBackend?.activeTurnStartedAtMs || fromBackend?.lastTurnStartedAtMs || spRt.localRunningSince.get(id) || nowMs) : null;
+  const activeTurnStartedAtMs = isRunning ? (backendStartMs || spRt.localRunningSince.get(id) || nowMs) : null;
   let pausedElapsedMs: number | null = null;
   if (status === 'waiting') {
     if (typeof fromBackend?.pausedElapsedMs === 'number' && Number.isFinite(fromBackend.pausedElapsedMs)) {
@@ -219,15 +227,17 @@ export function upsertInlineTimer(
   }
 
   const ageEl = !nativeSpinner ? (session.nativeAgeEl || findNativeRelativeAgeEl(row)) : null;
+  const statusSlot = row.querySelector('.agy-row-status');
+  const mountAnchor = nativeSpinner || ageEl || statusSlot || null;
   if (isCompletedStatus || ageEl) {
-    mountBadgeAtRowRight(row, badge, ageEl || null);
+    mountBadgeAtRowRight(row, badge, mountAnchor);
     for (const old of row.querySelectorAll('[data-agy-sp-muted-age="true"]')) {
       if (old !== ageEl) old.removeAttribute('data-agy-sp-muted-age');
     }
     if (ageEl && ageEl.getAttribute('data-agy-sp-muted-age') !== 'true') ageEl.setAttribute('data-agy-sp-muted-age', 'true');
   } else {
     for (const old of row.querySelectorAll('[data-agy-sp-muted-age="true"]')) old.removeAttribute('data-agy-sp-muted-age');
-    mountBadgeAtRowRight(row, badge, nativeSpinner);
+    mountBadgeAtRowRight(row, badge, mountAnchor);
   }
 
   const unreadDot = isCompletedStatus ? findNativeUnreadDotEl(row) : null;
