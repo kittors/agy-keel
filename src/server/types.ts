@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { CdpBootstrapController } from '../core/cdp-bootstrap.ts';
 import type { SharedCdpHub } from '../core/cdp-hub.ts';
 import type { ModuleRegistry } from '../core/registry.ts';
 import type { UpdateCheckResult } from '../core/updater.ts';
@@ -17,6 +18,7 @@ export interface RouteContext {
   configStore: ConfigStore;
   registry: ModuleRegistry;
   cdpHub: SharedCdpHub;
+  cdpBootstrap: CdpBootstrapController;
   quotaReader: QuotaReader;
   updateChecker: { check: (opts?: { force?: boolean }) => Promise<UpdateCheckResult> };
   getMemoryGuard: () => MemoryGuardModule | null;

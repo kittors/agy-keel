@@ -96,20 +96,28 @@ export function humanizePageTarget(target: { title?: string; url?: string } = {}
   return cleaned ? cleaned.slice(0, 48) : 'Antigravity 主窗口';
 }
 
-export async function listCdpTargets(port: number | null, timeoutMs = 2000): Promise<CdpTarget[]> {
-  if (!port) return [];
+export async function probeCdpTargets(
+  port: number | null,
+  timeoutMs = 2000
+): Promise<{ reachable: boolean; targets: CdpTarget[] }> {
+  if (!port) return { reachable: false, targets: [] };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: controller.signal });
-    if (!res.ok) return [];
+    if (!res.ok) return { reachable: false, targets: [] };
     const items = await res.json();
-    return Array.isArray(items) ? (items as CdpTarget[]) : [];
+    return { reachable: true, targets: Array.isArray(items) ? (items as CdpTarget[]) : [] };
   } catch {
-    return [];
+    return { reachable: false, targets: [] };
   } finally {
     clearTimeout(timer);
   }
+}
+
+export async function listCdpTargets(port: number | null, timeoutMs = 2000): Promise<CdpTarget[]> {
+  const probed = await probeCdpTargets(port, timeoutMs);
+  return probed.targets;
 }
 
 export async function withCdpSession<T>(

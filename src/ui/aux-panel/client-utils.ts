@@ -33,7 +33,7 @@ export function renderAuxClientUtilsScript(clientBootJson: string): string {
     '  let lastAlertSig = "";',
     '  let pollInFlight = false;',
     '  let pollTimer = null;',
-    '  let cached = { memory: null, history: [], usage: null, quota: null, requests: null, config: null, moduleStats: null, heaps: null };',
+    '  let cached = { memory: null, history: [], usage: null, quota: null, requests: null, config: null, moduleStats: null, heaps: null, cdp: null };',
     '  const tweenValues = new Map();',
     '  const thumbMem = { reqSt: null, pg: null, procSc: null, hmM: null };',
     '  let animateReqBody = false;',

@@ -58,6 +58,7 @@ export function renderSettingsCss(embedded: boolean): string {
       .st-row-right { flex: none; display: inline-flex; align-items: center; gap: 8px; }
       .st-pill { padding: 1px 7px; border-radius: var(--sn-r-full); background: var(--sn-pill-bg); color: var(--sn-label3); font: 500 10.5px/16px var(--sn-sans); }
       .st-pill.is-ok { background: var(--sn-success-bg); color: var(--sn-success); }
+      .st-pill.is-warn { background: var(--sn-warning-bg); color: var(--sn-warning); }
 
       /* 独立内嵌单位输入框组合（统一 94px 固定宽度，五行垂线笔直对齐） */
       .st-pair-fields { display: inline-flex; align-items: center; gap: 8px; }

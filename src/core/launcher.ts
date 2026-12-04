@@ -1,6 +1,8 @@
-import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { KEEL_DIRECT_APP_PATH } from './paths.ts';
+
+const HOST_APP_ICON_PATH = '/Applications/Antigravity.app/Contents/Resources/icon.icns';
 
 export function inspectDirectCdpLauncher(appPath = KEEL_DIRECT_APP_PATH) {
   return {
@@ -20,15 +22,25 @@ export function createDirectCdpLauncher({
   }
   const contentsDir = join(appPath, 'Contents');
   const macosDir = join(contentsDir, 'MacOS');
+  const resourcesDir = join(contentsDir, 'Resources');
   mkdirSync(macosDir, { recursive: true, mode: 0o755 });
+  mkdirSync(resourcesDir, { recursive: true, mode: 0o755 });
+  let hasIcon = false;
+  try {
+    if (existsSync(HOST_APP_ICON_PATH)) {
+      copyFileSync(HOST_APP_ICON_PATH, join(resourcesDir, 'icon.icns'));
+      hasIcon = true;
+    }
+  } catch {}
 
+  const iconEntry = hasIcon ? '  <key>CFBundleIconFile</key>\n  <string>icon.icns</string>\n' : '';
   const infoPlist = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
   <key>CFBundleExecutable</key>
   <string>launch</string>
-  <key>CFBundleIdentifier</key>
+${iconEntry}  <key>CFBundleIdentifier</key>
   <string>com.kittors.agy-keel.launcher</string>
   <key>CFBundleName</key>
   <string>Antigravity (Keel)</string>

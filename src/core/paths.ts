@@ -35,6 +35,7 @@ export const CUSTOM_CSS_PATH = join(KEEL_DATA_DIR, 'custom.css');
 export const CUSTOM_I18N_PATH = join(KEEL_DATA_DIR, 'custom-i18n.json');
 export const PASTE_ATTACHMENT_DIR = join(KEEL_DATA_DIR, 'paste-attachments');
 export const ACTION_LOG_PATH = join(KEEL_DATA_DIR, 'actions.log');
+export const CDP_BOOTSTRAP_STATE_PATH = join(KEEL_DATA_DIR, 'cdp-bootstrap.json');
 
 export const LAUNCHER_APP_PATH = join(HOME_DIR, 'Applications', 'Antigravity.app');
 export const KEEL_DIRECT_APP_PATH = join(HOME_DIR, 'Applications', 'Antigravity (Keel).app');
@@ -45,6 +46,7 @@ export const LAUNCH_AGENT_PLIST = join(LAUNCH_AGENTS_DIR, `${LAUNCH_AGENT_LABEL}
 
 export const ANTIGRAVITY_SUPPORT_DIRS = [
   join(HOME_DIR, 'Library', 'Application Support', 'Antigravity'),
+  ...(process.env.APPDATA ? [join(process.env.APPDATA, 'Antigravity')] : []),
   join(HOME_DIR, '.config', 'Antigravity')
 ];
 

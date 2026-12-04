@@ -47,6 +47,16 @@ export function renderAuxPanelTemplate(params: AuxTemplateParams): string {
     </header>
 
     <main id="mg-body" class="mg-body${safeTab === 'requests' ? ' is-table-view' : ''}">
+      <div id="cdp-banner" class="mg-cdp-banner" hidden>
+        <div class="mg-cdp-body">
+          <span class="mg-cdp-ic">${icons.warning}</span>
+          <div class="mg-cdp-copy">
+            <div class="mg-cdp-title">宿主界面增强暂未连接</div>
+            <div id="cdp-banner-sub" class="mg-cdp-sub">当前 Antigravity 未开启本地调试端口，下次冷启动将自动恢复。</div>
+          </div>
+        </div>
+        <button id="btn-cdp-relaunch" type="button" class="sn-btn sn-primary sn-sm mg-cdp-btn"><span class="sn-txt">以调试模式重启</span></button>
+      </div>
       <section id="pane-monitor" class="mg-pane is-narrow" role="tabpanel"${safeTab !== 'monitor' ? ' hidden' : ''}>
         <div id="alert-card" class="mg-alert-card" hidden>
           <button id="alert-toggle" type="button" class="sn-item mg-alert-hd" aria-expanded="false">

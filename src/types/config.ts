@@ -117,6 +117,7 @@ export interface KeelConfig {
   tokenUnit: TokenUnit;
   overviewRange: OverviewRange;
   selfMemWarnMb: number;
+  autoRelaunchWithCdp: boolean;
   macAutoCdpHint: boolean;
   titlebarQuickToggle: boolean;
   memory: MemoryGuardConfig;

@@ -4,6 +4,7 @@ import {
   humanizePageTarget,
   isHubPageTarget,
   listCdpTargets,
+  probeCdpTargets,
   readDevToolsPort,
   withCdpSession
 } from './cdp-protocol.ts';
@@ -108,8 +109,12 @@ function buildQuotaEvalExpr(allowForce: boolean): string {
   })()`;
 }
 
-export function createSharedCdpHub({ portFile = resolveDevToolsPortFile() } = {}) {
+export function createSharedCdpHub({
+  portFile = resolveDevToolsPortFile(),
+  onReachableChange
+}: { portFile?: string; onReachableChange?: (reachable: boolean, port: number | null) => void } = {}) {
   let lastPort: number | null = null;
+  let lastReachable: boolean | null = null;
   let lastSyncAtMs = 0;
   let lastInjectedHash = '';
   let lastTargetCount = 0;
@@ -122,13 +127,19 @@ export function createSharedCdpHub({ portFile = resolveDevToolsPortFile() } = {}
 
   function getPort(): number | null {
     lastPort = readDevToolsPort(portFile);
+    if (!lastPort) lastReachable = false;
     return lastPort;
   }
 
   async function listPages() {
     const port = getPort();
-    if (!port) return { available: false, port: null as number | null, targets: [] };
-    const all = await listCdpTargets(port);
+    if (!port) {
+      if (lastReachable !== false) { lastReachable = false; onReachableChange?.(false, null); }
+      return { available: false, port: null as number | null, targets: [] };
+    }
+    const { reachable, targets: all } = await probeCdpTargets(port);
+    if (lastReachable !== reachable) { lastReachable = reachable; onReachableChange?.(reachable, reachable ? port : null); }
+    if (!reachable) return { available: false, port: null as number | null, targets: [] };
     const pages = all.filter(t => t && (t.type === 'page' || t.type === 'webview') && t.webSocketDebuggerUrl);
     lastTargetCount = pages.length;
     return { available: true, port, targets: pages };
@@ -356,7 +367,8 @@ export function createSharedCdpHub({ portFile = resolveDevToolsPortFile() } = {}
 
   function getStatus() {
     const port = getPort();
-    return { available: Boolean(port), port, lastSyncAtMs, lastInjectedHash, lastTargetCount };
+    const available = Boolean(port) && lastReachable !== false;
+    return { available, port: available ? port : null, lastSyncAtMs, lastInjectedHash, lastTargetCount };
   }
 
   return {

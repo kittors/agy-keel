@@ -155,12 +155,11 @@ agy plugin list
 | **复盘账单、掉缓存和模型额度** | **Keel -> 用量 / 请求 / 额度** | 按自定义日期、账号、模型精准筛选；一眼定位短间隔异常掉缓存请求，检查各账号模型剩余额度。 |
 | **直接用自然语言让 Agent 调用** | **任意对话窗口** | 插件内置 `keel` 技能，可直接对 Agent 说「帮我体检一下 Antigravity 内存和句柄健康」或「汇总我本周的 Token 用量和缓存命中率」。 |
 
-### 可选配置：macOS 免改签名直启器（自动带调试端口与内存限额）
+### 无感自动开启调试端口（免换 Dock 图标、免改应用签名）
 
-如果你希望每次打开 Antigravity 自动具备渲染窗口 JS 堆监测、温和 V8 GC 以及 `GOMEMLIMIT` 引擎防溢出保护，同时完全不改动原版 `/Applications/Antigravity.app` 的代码签名：
-1. 进入 **设置 -> Keel -> 守护**；
-2. 一键生成轻量直启器 `~/Applications/Antigravity (Keel).app`；
-3. 日常通过该图标启动 Antigravity，即可自动加载全部底层守护能力。
+Keel 默认开启 **「设置 -> Keel -> 模块 -> 启动时自动开启调试端口」**：无论你通过原生 Dock 图标冷启动，还是 Antigravity 自动升级后重启，只要当前处于冷启动且没有进行中的对话，Keel 都会在数秒内优雅重拉一次并自动带上 `--remote-debugging-port=0`、`GOMEMLIMIT` 与 `GOGC`，无需修改 `/Applications/Antigravity.app` 签名，也不必更换 Dock 图标。连接成功后自动清锁，此后重启多少次均可无感生效。
+
+如果你希望冷启动零重拉闪烁，也可在 **设置 -> Keel -> 守护** 中按需生成带原版图标的 `~/Applications/Antigravity (Keel).app`。
 
 ---
 
@@ -194,8 +193,8 @@ sh ./uninstall.sh --keep-config
 
 ## 常见问题（FAQ）
 
-- **为什么「渲染窗口 JS 堆」显示「未连接调试通道」？**
-  JS 堆查看与温和 V8 GC 需要 Antigravity 带本地调试端口启动（通过「设置 -> Keel -> 守护」生成的 `Antigravity (Keel).app` 直启器即可自动开启）。即使不开启调试端口，会话进程管理、内存监控、增量用量统计和侧栏聚光灯也全部正常工作。
+- **为什么「宿主界面增强」或「渲染窗口 JS 堆」提示未连接调试通道？**
+  宿主界面注入、JS 堆查看与温和 V8 GC 需要 Antigravity 本地调试端口（`DevToolsActivePort`）。Keel 默认已开启冷启动自动补开（无需换 Dock 图标）；若是在已经打开的老窗口里刚装好插件，点击 Keel 面板顶部的「以调试模式重启」或常规重启一次 Antigravity 即可恢复全部界面增强。
 - **本机同时安装了 Powertools 会冲突吗？**
   不会。Keel 的输入框内联指标器检测到 Powertools 同类控件时会自动退避，避免界面出现重复指示器。
 - **后续怎么升级到最新版本？**

@@ -155,12 +155,11 @@ Once enabled, Keel integrates natively into three places in Antigravity 2.0:
 | **Audit token spend & cache drops** | **Keel -> Usage / Requests / Quota** | Filter by custom date range, account, or model; spot short-interval cache drops, review TTFT P50/P90, and check remaining model quota rings. |
 | **Ask Antigravity Agent directly** | **Any Conversation** | Keel ships a built-in `keel` skill. Ask the agent to diagnose memory/FD health, summarize weekly token usage, or archive idle hotspots. |
 
-### Optional: macOS Direct Launcher (Auto CDP + `GOMEMLIMIT`)
+### Automatic CDP Bootstrap (Zero Dock Changes) & Optional Direct Launcher
 
-If you want Renderer JS heap inspection, gentle V8 GC, and `GOMEMLIMIT` engine protection enabled automatically without modifying the signed `/Applications/Antigravity.app` bundle:
-1. Open **Settings -> Keel -> Guard**.
-2. Create the lightweight launcher app at `~/Applications/Antigravity (Keel).app`.
-3. Launch Antigravity through that app icon whenever you want automatic CDP debugging and memory limit guards.
+By default (**Settings -> Keel -> Modules -> Auto-enable debug port on cold start**), whenever you launch or update-restart Antigravity normally without `--remote-debugging-port`, Keel detects the fresh cold start (with zero active conversations) and gracefully relaunches Antigravity once with `--remote-debugging-port=0`, `GOMEMLIMIT`, and `GOGC`, without modifying `/Applications/Antigravity.app` or requiring any Dock icon swap. Once connected, the cooldown clears automatically so every future restart works seamlessly.
+
+If you prefer zero relaunch flicker on macOS, you can optionally create `~/Applications/Antigravity (Keel).app` from **Settings -> Keel -> Guard**.
 
 ---
 
@@ -194,8 +193,8 @@ Uninstalling never touches your Antigravity conversations, lossless archives (`~
 
 ## FAQ
 
-- **Why does Renderer JS Heap show "Debug channel unavailable"?**
-  Antigravity needs to be started with a local DevTools port (automatically enabled by launching via `~/Applications/Antigravity (Keel).app`, or passing `--remote-debugging-port`). All other Keel features (process manager, memory guard, telemetry, spotlight) work regardless.
+- **Why does Renderer JS Heap or host UI polish say "Debug channel unavailable"?**
+  Host DOM injection, Renderer JS heap inspection, and gentle V8 GC require Antigravity's local DevTools port (`DevToolsActivePort`). Keel enables **Auto-enable debug port on cold start** by default (zero Dock icon change). If you installed Keel into an already-running session, click **Restart in Debug Mode** in the top banner of the Keel panel or restart Antigravity once.
 - **Can Keel coexist with Powertools?**
   Yes. When Keel detects Powertools' composer widget in the host DOM, its inline composer indicator automatically yields to avoid duplicate controls.
 - **How do I update Keel?**

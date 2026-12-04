@@ -90,6 +90,7 @@ export function normalizeConfig(raw: unknown = {}): KeelConfig {
     tokenUnit: asEnum(src.tokenUnit, TOKEN_UNITS, DEFAULT_CONFIG.tokenUnit),
     overviewRange: asEnum(src.overviewRange, OVERVIEW_RANGES, DEFAULT_CONFIG.overviewRange),
     selfMemWarnMb: clampInt(src.selfMemWarnMb, 64, 512, DEFAULT_CONFIG.selfMemWarnMb),
+    autoRelaunchWithCdp: asBool(src.autoRelaunchWithCdp, DEFAULT_CONFIG.autoRelaunchWithCdp),
     macAutoCdpHint: asBool(src.macAutoCdpHint, DEFAULT_CONFIG.macAutoCdpHint),
     titlebarQuickToggle: asBool(src.titlebarQuickToggle, DEFAULT_CONFIG.titlebarQuickToggle),
     memory: {

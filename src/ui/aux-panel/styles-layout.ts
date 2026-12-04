@@ -39,6 +39,22 @@ export function renderAuxLayoutCss(): string {
       .mg-pane.is-entering, .keel-tab-stage.is-entering { animation: mg-pane-in 210ms var(--sn-ease-out-strong); }
       .keel-tab-stage { display: flex; flex-direction: column; gap: 14px; }
 
+      /* 宿主调试端口未连接提示条 */
+      .mg-cdp-banner {
+        max-width: 960px; margin: 0 auto 12px; width: 100%;
+        display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+        padding: 10px 14px; border-radius: var(--sn-r-lg);
+        background: var(--sn-warning-bg); color: var(--sn-warning);
+        box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sn-warning) 24%, transparent);
+      }
+      .mg-cdp-banner[hidden] { display: none; }
+      .mg-cdp-body { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
+      .mg-cdp-ic { display: inline-grid; place-items: center; flex: none; color: var(--sn-warning); }
+      .mg-cdp-copy { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+      .mg-cdp-title { font: 600 12.5px/17px var(--sn-sans); color: var(--sn-label); }
+      .mg-cdp-sub { font: 400 11.5px/16px var(--sn-sans); color: var(--sn-label2); }
+      .mg-cdp-btn { flex: none; }
+
       /* 可展开白话提醒卡片 */
       .mg-alert-card {
         border-radius: var(--sn-r-lg);

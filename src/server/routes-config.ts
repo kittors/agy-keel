@@ -12,7 +12,7 @@ import { readJsonBody, readRawBody, sendHtml, sendJson } from './http-utils.ts';
 import type { RouteContext } from './types.ts';
 
 export async function handleConfigAndSystemRoutes(ctx: RouteContext): Promise<boolean> {
-  const { req, res, url, version, authToken, configStore, registry, cdpHub, updateChecker } = ctx;
+  const { req, res, url, version, authToken, configStore, registry, cdpHub, cdpBootstrap, updateChecker } = ctx;
   const method = req.method || 'GET';
 
   if (method === 'GET' && url.pathname === '/') {
@@ -56,7 +56,7 @@ export async function handleConfigAndSystemRoutes(ctx: RouteContext): Promise<bo
       version,
       config: configStore.get(),
       modules: registry.stats(),
-      cdp: cdpHub.getStatus(),
+      cdp: { ...cdpHub.getStatus(), bootstrap: cdpBootstrap.getStatus() },
       memory: memorySnap,
       history: memMod?.getHistory() || [],
       spotlight: spMod?.getSnapshot() || null
@@ -110,6 +110,13 @@ export async function handleConfigAndSystemRoutes(ctx: RouteContext): Promise<bo
     if (body.action === 'remove') removeDirectCdpLauncher();
     else createDirectCdpLauncher({ gomemlimit: cfg.memory.gomemlimit, gogc: cfg.memory.gogc });
     sendJson(res, 200, { ok: true, launcher: inspectDirectCdpLauncher() });
+    return true;
+  }
+
+  if (method === 'POST' && url.pathname === '/api/cdp/relaunch') {
+    const body = await readJsonBody(req);
+    const result = await cdpBootstrap.triggerManualRelaunch({ allowBusy: Boolean(body.allowBusy) });
+    sendJson(res, 200, result);
     return true;
   }
 

@@ -1,0 +1,206 @@
+import { execFile, spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
+
+export interface HostProcessInfo {
+  pid: number;
+  uptimeSec: number;
+  appPath: string;
+  execPath: string;
+  hasRemoteDebugArg: boolean;
+}
+
+export function parsePsElapsedSec(raw: string): number {
+  const s = String(raw || '').trim();
+  if (!s) return Number.POSITIVE_INFINITY;
+  let days = 0;
+  let rest = s;
+  const dashIdx = s.indexOf('-');
+  if (dashIdx !== -1) {
+    days = Number.parseInt(s.slice(0, dashIdx), 10);
+    rest = s.slice(dashIdx + 1);
+    if (!Number.isFinite(days) || days < 0) return Number.POSITIVE_INFINITY;
+  }
+  const parts = rest.split(':').map(p => Number.parseInt(p, 10));
+  if (parts.some(n => !Number.isFinite(n) || n < 0)) return Number.POSITIVE_INFINITY;
+  if (parts.length === 2) return days * 86400 + parts[0] * 60 + parts[1];
+  if (parts.length === 3) return days * 86400 + parts[0] * 3600 + parts[1] * 60 + parts[2];
+  return Number.POSITIVE_INFINITY;
+}
+
+export function parseDarwinHostProcessLine(line: string): HostProcessInfo | null {
+  const m = /^\s*(\d+)\s+(\d+)\s+([0-9:-]+)\s+(.+)$/.exec(String(line || ''));
+  if (!m) return null;
+  const pid = Number.parseInt(m[1], 10);
+  const uptimeSec = parsePsElapsedSec(m[3]);
+  const cmd = m[4].trim();
+  const appMatch = /^(.*?\/Antigravity[^/]*\.app)\/Contents\/MacOS\/Antigravity(?:\s|$)/.exec(cmd);
+  if (!appMatch || cmd.includes('--type=')) return null;
+  const appPath = appMatch[1];
+  return {
+    pid,
+    uptimeSec,
+    appPath,
+    execPath: `${appPath}/Contents/MacOS/Antigravity`,
+    hasRemoteDebugArg: /--remote-debugging-port(?:=|\s|$)/i.test(cmd)
+  };
+}
+
+export function parseLinuxHostProcessLine(line: string): HostProcessInfo | null {
+  const m = /^\s*(\d+)\s+(\d+)\s+([0-9:-]+)\s+(.+)$/.exec(String(line || ''));
+  if (!m) return null;
+  const pid = Number.parseInt(m[1], 10);
+  const uptimeSec = parsePsElapsedSec(m[3]);
+  const cmd = m[4].trim();
+  if (cmd.includes('--type=') || cmd.includes('language_server')) return null;
+  const exeMatch = /^(\S*\/antigravity)(?:\s|$)/i.exec(cmd);
+  if (!exeMatch) return null;
+  return {
+    pid,
+    uptimeSec,
+    appPath: exeMatch[1],
+    execPath: exeMatch[1],
+    hasRemoteDebugArg: /--remote-debugging-port(?:=|\s|$)/i.test(cmd)
+  };
+}
+
+export async function detectHostProcess(platform = process.platform): Promise<HostProcessInfo | null> {
+  if (platform === 'darwin' || platform === 'linux') {
+    try {
+      const { stdout } = await execFileAsync('ps', ['-eo', 'pid=,ppid=,etime=,command='], {
+        timeout: 4000,
+        maxBuffer: 2 * 1024 * 1024
+      });
+      const parser = platform === 'darwin' ? parseDarwinHostProcessLine : parseLinuxHostProcessLine;
+      const matches: HostProcessInfo[] = [];
+      for (const line of String(stdout || '').split('\n')) {
+        const parsed = parser(line);
+        if (parsed) matches.push(parsed);
+      }
+      if (!matches.length) return null;
+      matches.sort((a, b) => a.uptimeSec - b.uptimeSec);
+      return matches[0];
+    } catch {
+      return null;
+    }
+  }
+  if (platform === 'win32') {
+    try {
+      const psScript = 'Get-CimInstance Win32_Process -Filter "Name=\'Antigravity.exe\'" | Where-Object { $_.CommandLine -notmatch "--type=" } | Select-Object ProcessId,ExecutablePath,CommandLine,CreationDate | ConvertTo-Json -Compress';
+      const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-Command', psScript], { timeout: 5000 });
+      const raw = JSON.parse(String(stdout || 'null')) as Record<string, unknown> | Array<Record<string, unknown>> | null;
+      const item = Array.isArray(raw) ? raw[0] : raw;
+      if (!item || !item.ProcessId) return null;
+      const cmd = String(item.CommandLine || '');
+      const exe = String(item.ExecutablePath || '');
+      const mDate = /\/Date\((\d+)\)\//.exec(String(item.CreationDate || ''));
+      const uptimeSec = mDate ? Math.max(0, Math.floor((Date.now() - Number(mDate[1])) / 1000)) : 9999;
+      return {
+        pid: Number(item.ProcessId),
+        uptimeSec,
+        appPath: exe,
+        execPath: exe,
+        hasRemoteDebugArg: /--remote-debugging-port(?:=|\s|$)/i.test(cmd)
+      };
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+export function spawnDetachedHostRelaunch(opts: {
+  hostProc: HostProcessInfo;
+  gomemlimit: string;
+  gogc: string;
+  platform?: NodeJS.Platform;
+}): { ok: boolean; error?: string } {
+  const { hostProc, gomemlimit, gogc, platform = process.platform } = opts;
+  if (!Number.isInteger(hostProc.pid) || hostProc.pid <= 1) {
+    return { ok: false, error: '无效的宿主进程 PID' };
+  }
+  if (platform === 'darwin') {
+    const appPath = hostProc.appPath && hostProc.appPath.endsWith('.app') && existsSync(hostProc.appPath)
+      ? hostProc.appPath
+      : '/Applications/Antigravity.app';
+    if (!existsSync(appPath)) return { ok: false, error: `未找到应用：${appPath}` };
+    const script = [
+      'pid="$1"; app="$2"; mem="$3"; gc="$4"',
+      'sleep 0.35',
+      'kill -TERM "$pid" 2>/dev/null || true',
+      'i=0',
+      'while [ "$i" -lt 30 ]; do',
+      '  kill -0 "$pid" 2>/dev/null || break',
+      '  sleep 0.2',
+      '  i=$((i + 1))',
+      'done',
+      'if kill -0 "$pid" 2>/dev/null; then',
+      '  osascript -e \'tell application "Antigravity" to quit\' 2>/dev/null || true',
+      '  j=0',
+      '  while [ "$j" -lt 20 ]; do',
+      '    kill -0 "$pid" 2>/dev/null || break',
+      '    sleep 0.2',
+      '    j=$((j + 1))',
+      '  done',
+      'fi',
+      'kill -0 "$pid" 2>/dev/null && exit 1',
+      'sleep 0.6',
+      'export GOMEMLIMIT="$mem"',
+      'export GOGC="$gc"',
+      'exec open -a "$app" --args --remote-debugging-port=0'
+    ].join('\n');
+    const child = spawn('/bin/sh', ['-c', script, 'keel-relaunch', String(hostProc.pid), appPath, gomemlimit, gogc], {
+      detached: true,
+      stdio: 'ignore'
+    });
+    child.unref();
+    return { ok: true };
+  }
+  if (platform === 'linux') {
+    if (!hostProc.execPath || !existsSync(hostProc.execPath)) return { ok: false, error: '未找到 Antigravity 可执行文件' };
+    const script = [
+      'pid="$1"; exe="$2"; mem="$3"; gc="$4"',
+      'sleep 0.35',
+      'kill -TERM "$pid" 2>/dev/null || true',
+      'i=0',
+      'while [ "$i" -lt 30 ]; do',
+      '  kill -0 "$pid" 2>/dev/null || break',
+      '  sleep 0.2',
+      '  i=$((i + 1))',
+      'done',
+      'kill -0 "$pid" 2>/dev/null && exit 1',
+      'sleep 0.5',
+      'export GOMEMLIMIT="$mem"',
+      'export GOGC="$gc"',
+      'exec "$exe" --remote-debugging-port=0 >/dev/null 2>&1'
+    ].join('\n');
+    const child = spawn('/bin/sh', ['-c', script, 'keel-relaunch', String(hostProc.pid), hostProc.execPath, gomemlimit, gogc], {
+      detached: true,
+      stdio: 'ignore'
+    });
+    child.unref();
+    return { ok: true };
+  }
+  if (platform === 'win32') {
+    if (!hostProc.execPath || !existsSync(hostProc.execPath)) return { ok: false, error: '未找到 Antigravity.exe' };
+    const ps = [
+      'param([int]$TargetPid, [string]$Exe, [string]$Mem, [string]$Gc)',
+      'Start-Sleep -Milliseconds 350',
+      '$p = Get-Process -Id $TargetPid -ErrorAction SilentlyContinue',
+      'if ($p) { $null = $p.CloseMainWindow(); $p.WaitForExit(12000) | Out-Null }',
+      'if (Get-Process -Id $TargetPid -ErrorAction SilentlyContinue) { exit 1 }',
+      'Start-Sleep -Milliseconds 500',
+      '$env:GOMEMLIMIT = $Mem; $env:GOGC = $Gc',
+      'Start-Process -FilePath $Exe -ArgumentList "--remote-debugging-port=0"'
+    ].join('; ');
+    const child = spawn('powershell.exe', [
+      '-NoProfile', '-WindowStyle', 'Hidden', '-Command',
+      `& { ${ps} } -TargetPid ${hostProc.pid} -Exe '${hostProc.execPath.replace(/'/g, "''")}' -Mem '${gomemlimit.replace(/'/g, "''")}' -Gc '${gogc.replace(/'/g, "''")}'`
+    ], { detached: true, stdio: 'ignore' });
+    child.unref();
+    return { ok: true };
+  }
+  return { ok: false, error: '当前系统不支持自动重拉' };
+}

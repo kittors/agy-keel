@@ -2,6 +2,8 @@ import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
+import { createCdpBootstrap } from '../core/cdp-bootstrap.ts';
+import type { CdpBootstrapController } from '../core/cdp-bootstrap.ts';
 import { buildPluginSidecarBaseUrl, createSharedCdpHub } from '../core/cdp-hub.ts';
 import type { SharedCdpHub } from '../core/cdp-hub.ts';
 import { createConfigStore } from '../core/config.ts';
@@ -50,6 +52,7 @@ export interface KeelMicrokernelInstance {
   authToken: string;
   registry: ModuleRegistry;
   cdpHub: SharedCdpHub;
+  cdpBootstrap: CdpBootstrapController;
   configStore: ConfigStore;
   close: () => Promise<void>;
 }
@@ -67,7 +70,12 @@ export async function startKeelMicrokernel({
   enableCdpLoop = true,
   configStore = createConfigStore()
 }: StartKeelOptions = {}): Promise<KeelMicrokernelInstance> {
-  const cdpHub = createSharedCdpHub();
+  let cdpBootstrapRef: CdpBootstrapController | null = null;
+  const cdpHub = createSharedCdpHub({
+    onReachableChange: reachable => {
+      if (reachable) cdpBootstrapRef?.markCdpReady();
+    }
+  });
   const registry = createModuleRegistry();
   const quotaReader = createQuotaReader();
   const updateChecker = createUpdateChecker({ currentVersion: VERSION });
@@ -75,6 +83,15 @@ export async function startKeelMicrokernel({
   const getMemoryGuard = () => registry.get<MemoryGuardModule>('memoryGuard');
   const getSpotlight = () => registry.get<SpotlightModule>('spotlight');
   const getTelemetry = () => registry.get<TelemetryStore>('telemetry');
+  const cdpBootstrap = createCdpBootstrap({
+    cdpHub,
+    configStore,
+    getActiveRunningCount: () => {
+      const counts = getSpotlight()?.getSnapshot()?.counts;
+      return counts ? (Number(counts.active || 0) + Number(counts.waiting || 0)) : 0;
+    }
+  });
+  cdpBootstrapRef = cdpBootstrap;
 
   // 按需动态注册 3 大后端引擎：关闭模块时零导入、零定时器、零内存驻留
   registry.register('telemetry', {
@@ -136,7 +153,7 @@ export async function startKeelMicrokernel({
           heapUsedMb: Number((mu.heapUsed / (1024 * 1024)).toFixed(1)),
           heapTotalMb: Number((mu.heapTotal / (1024 * 1024)).toFixed(1)),
           modules: registry.stats(),
-          cdp: cdpHub.getStatus()
+          cdp: { ...cdpHub.getStatus(), bootstrap: cdpBootstrap.getStatus() }
         });
         return;
       }
@@ -163,6 +180,7 @@ export async function startKeelMicrokernel({
         configStore,
         registry,
         cdpHub,
+        cdpBootstrap,
         quotaReader,
         updateChecker,
         getMemoryGuard,
@@ -216,6 +234,7 @@ export async function startKeelMicrokernel({
       }, 6000);
       const bootTrim = setTimeout(() => maybeTrimHeap(16, 0), 12_000);
       bootTrim.unref?.();
+      cdpBootstrap.scheduleStartupCheck();
     });
   }
 
@@ -239,9 +258,11 @@ export async function startKeelMicrokernel({
     authToken,
     registry,
     cdpHub,
+    cdpBootstrap,
     configStore,
     async close() {
       if (quotaSampleTimer) { clearInterval(quotaSampleTimer); quotaSampleTimer = null; }
+      cdpBootstrap.stop();
       cdpHub.stopSyncLoop();
       await registry.disposeAll();
       destroyHttpAgents();
