@@ -142,6 +142,18 @@ export async function handleConfigAndSystemRoutes(ctx: RouteContext): Promise<bo
     return true;
   }
 
+  if (method === 'GET' && url.pathname === '/api/updates/status') {
+    sendJson(res, 200, updateChecker.getStatus());
+    return true;
+  }
+
+  if (method === 'POST' && url.pathname === '/api/updates/apply') {
+    const body = await readJsonBody(req);
+    const out = await updateChecker.apply({ force: Boolean(body.force) });
+    sendJson(res, out.ok ? 200 : 400, out);
+    return true;
+  }
+
   if (method === 'POST' && url.pathname === '/api/open-url') {
     const body = await readJsonBody(req);
     const rawUrl = String(body.url || '').trim();

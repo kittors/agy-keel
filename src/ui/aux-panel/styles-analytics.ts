@@ -5,7 +5,7 @@ export function renderAuxAnalyticsCss(): string {
       .keel-kpi-card { background: var(--sn-kpi-bg); padding: 14px 16px 12px; gap: 6px; }
       .keel-kpi-hd { display: flex; align-items: center; justify-content: space-between; font: 500 12px/16px var(--sn-sans); color: var(--sn-label3); }
       .keel-kpi-ic { color: var(--sn-accent); opacity: .78; display: grid; place-items: center; }
-      .keel-kpi-big { font: 600 26px/30px var(--sn-sans); letter-spacing: -.025em; font-variant-numeric: tabular-nums; color: var(--sn-label); }
+      .keel-kpi-big { display: flex; align-items: baseline; font: 600 26px/30px var(--sn-sans); letter-spacing: -.025em; font-variant-numeric: tabular-nums; color: var(--sn-label); }
       .keel-kpi-lines { display: flex; flex-direction: column; gap: 2px; margin-bottom: 4px; }
       .keel-kpi-line { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; font: 400 11.5px/16px var(--sn-sans); font-variant-numeric: tabular-nums; color: var(--sn-label3); }
       .keel-kpi-line b { font-weight: 600; }
@@ -59,10 +59,22 @@ export function renderAuxAnalyticsCss(): string {
         .keel-dist-grid { grid-template-columns: 1fr; }
       }
       .keel-ring-box svg { display: block; width: 100%; height: 100%; }
-      .keel-ring-seg { cursor: pointer; transition: opacity 140ms var(--sn-ease-out); }
+      .keel-ring-seg { cursor: pointer; transition: stroke-dasharray 460ms var(--sn-ease-out-strong), stroke-dashoffset 460ms var(--sn-ease-out-strong), opacity 140ms var(--sn-ease-out); }
       @media (hover: hover) { .keel-ring-seg:hover { opacity: .82; } }
       .keel-ring-mid { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; text-align: center; padding: 12px; }
-      .keel-ring-mid b { font: 600 15px/18px var(--sn-sans); font-variant-numeric: tabular-nums; color: var(--sn-label); max-width: 84px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .keel-ring-mid b { font: 600 15px/18px var(--sn-sans); font-variant-numeric: tabular-nums; color: var(--sn-label); max-width: 84px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: auto; cursor: default; }
+      .keel-rpm-pill {
+        margin-left: auto; display: inline-flex; align-items: center; gap: 6px;
+        height: 26px; padding: 0 10px; border-radius: var(--sn-r-full);
+        background: var(--sn-pill-bg); color: var(--sn-label2);
+        font: 500 11.5px/1 var(--sn-sans); font-variant-numeric: tabular-nums; white-space: nowrap;
+      }
+      .keel-rpm-pill i { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--sn-label3); opacity: .5; }
+      .keel-rpm-pill.is-live { background: var(--sn-accent-tint); color: var(--sn-accent); }
+      .keel-rpm-pill.is-live i { background: var(--sn-accent); opacity: 1; animation: keel-live-breathe 2.2s ease-in-out infinite; }
+      .keel-rpm-pill b { font-weight: 600; color: var(--sn-label); }
+      .keel-rpm-pill.is-live b { color: var(--sn-accent); }
+      .keel-exact-tip { cursor: default; }
       .keel-ring-mid b.is-tight { font-size: 12px; }
       .keel-ring-mid span { font: 400 10px/14px var(--sn-sans); color: var(--sn-label3); }
       .keel-dist-list { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
@@ -210,5 +222,20 @@ export function renderAuxAnalyticsCss(): string {
       .mg-metric-val.tone-warn, .mg-mem.tone-warn, .mg-ic-naked.tone-warn, .keel-req-sub.tone-warn { color: var(--sn-warning); }
       .mg-metric-val.tone-crit, .mg-mem.tone-crit, .keel-req-sub.tone-crit, .keel-req-detail-grid b.tone-crit { color: var(--sn-danger); }
       .mg-empty { padding: 20px 12px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; color: var(--sn-label3); font: 400 12px/18px var(--sn-sans); }
+
+      /* 1:1 几何同构骨架微调样式 */
+      .keel-sk-ring {
+        width: 96px; height: 96px; border-radius: 50%; flex: none;
+        -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 9px), #000 calc(100% - 8.5px));
+        mask: radial-gradient(farthest-side, transparent calc(100% - 9px), #000 calc(100% - 8.5px));
+      }
+      .keel-sk-spark { height: 28px; width: 100%; border-radius: 7px; margin-top: 6px; }
+      .keel-sk-hm { display: grid; grid-template-rows: repeat(7, 10px); gap: 4px; width: 100%; }
+      .keel-sk-hm > span { width: 100%; height: 10px; border-radius: 3px; }
+      .keel-sk-stack { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+      .keel-sk-row-flex { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+      .keel-sk-tbl-row td { pointer-events: none; }
+      .keel-sk-tbl-cell { display: flex; flex-direction: column; gap: 5px; }
+      .keel-sk-tbl-cell.is-r { align-items: flex-end; }
   `;
 }

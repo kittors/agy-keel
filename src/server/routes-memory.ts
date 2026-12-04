@@ -38,6 +38,12 @@ export async function handleMemoryAndSpotlightRoutes(ctx: RouteContext): Promise
     return true;
   }
 
+  if (method === 'POST' && url.pathname === '/api/memory/relieve') {
+    const memMod = ctx.getMemoryGuard();
+    sendJson(res, 200, memMod ? await memMod.relievePressure() : { ok: false, error: '模块未启用' });
+    return true;
+  }
+
   if (method === 'GET' && url.pathname === '/api/memory/hotspots') {
     const memMod = ctx.getMemoryGuard();
     sendJson(res, 200, memMod ? memMod.getHotspots() : { brainHotspots: [], eligibleBrainCount: 0, cliDbCount: 0, staleCliDbsCount: 0 });

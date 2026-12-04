@@ -59,6 +59,22 @@ test('keel microkernel serves authenticated APIs, health, Satin UI, and 4-stage 
     assert.ok(panelHtml.includes('is-exiting'));
     assert.equal(/addEventListener\(\s*["']click["'][^)]*,\s*true\s*\)/.test(panelHtml), false);
 
+    // 验证 Satin 视口统一扫光骨架、全页同构骨架屏与 NumberFlow 数值滚动微动效
+    assert.ok(panelHtml.includes('background-attachment: fixed'));
+    assert.ok(panelHtml.includes('@keyframes sn-sk'));
+    assert.ok(panelHtml.includes('.sn-nf-col'));
+    assert.ok(panelHtml.includes('createNumberFlow'));
+    assert.ok(panelHtml.includes('nfUpdate'));
+    assert.ok(panelHtml.includes('staggerReveal'));
+    assert.ok(panelHtml.includes('SKEL_GRACE_MS'));
+    assert.ok(panelHtml.includes('id="monitor-skel"'));
+    assert.ok(panelHtml.includes('id="proc-skel"'));
+    assert.ok(panelHtml.includes('buildUsageSkeletonHtml'));
+    assert.ok(panelHtml.includes('buildRequestsSkeletonHtml'));
+    assert.ok(panelHtml.includes('buildQuotaSkeletonHtml'));
+    assert.ok(panelHtml.includes('buildMonitorSkeletonHtml'));
+    assert.ok(panelHtml.includes('buildProcessesSkeletonHtml'));
+
     for (const m of panelHtml.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
       assert.doesNotThrow(() => new Function(m[1]), 'aux-panel inline script must have valid JS syntax');
     }
@@ -83,6 +99,9 @@ test('keel microkernel serves authenticated APIs, health, Satin UI, and 4-stage 
     const settingsHtml = await fetch(`${server.baseUrl}/settings?embedded=1`).then(r => r.text());
     assert.ok(settingsHtml.includes('按需模块注册表'));
     assert.ok(settingsHtml.includes('save-toast'));
+    assert.ok(settingsHtml.includes('data-skel="settings"'));
+    assert.ok(settingsHtml.includes('sn-sk-pill'));
+    assert.ok(settingsHtml.includes('background-attachment: fixed'));
     for (const m of settingsHtml.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
       assert.doesNotThrow(() => new Function(m[1]), 'settings-view inline script must have valid JS syntax');
     }

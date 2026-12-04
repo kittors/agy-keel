@@ -10,10 +10,12 @@ import { renderAuxClientBootstrapScript } from './client-bootstrap.ts';
 import { renderAuxClientDatePickerScript } from './client-datepicker.ts';
 import { renderAuxClientInteractionsScript } from './client-interactions.ts';
 import { renderAuxClientMonitorScript } from './client-monitor.ts';
+import { renderAuxClientMotionScript } from './client-motion.ts';
 import { renderAuxClientProcessesCardsScript } from './client-processes-cards.ts';
 import { renderAuxClientProcessesScript } from './client-processes.ts';
 import { renderAuxClientQuotaScript } from './client-quota.ts';
 import { renderAuxClientRequestsScript } from './client-requests.ts';
+import { renderAuxClientSkeletonsScript } from './client-skeletons.ts';
 import { renderAuxClientUsageScript } from './client-usage.ts';
 import { renderAuxClientUtilsScript } from './client-utils.ts';
 import { renderAuxPanelTemplate } from './html-template.ts';
@@ -91,6 +93,8 @@ export function renderAuxPanelHtml({
   const clientScript = [
     '(function () {',
     renderAuxClientUtilsScript(clientBoot),
+    renderAuxClientMotionScript(),
+    renderAuxClientSkeletonsScript(),
     renderAuxClientInteractionsScript(),
     renderAuxClientDatePickerScript(),
     renderAuxClientMonitorScript(),

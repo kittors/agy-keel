@@ -2,6 +2,14 @@ import type { MemoryGuardConfig } from '../../types/config.ts';
 import type { HealthAlertDetail, MemorySnapshot } from '../../types/memory.ts';
 import { humanizeSidecarName } from './task-classifier.ts';
 
+function parseLimitMb(raw: unknown): number {
+  const m = /^(\d+(?:\.\d+)?)\s*(MiB|GiB|MB|GB)$/i.exec(String(raw || '').trim());
+  if (!m) return 0;
+  const val = Number(m[1]);
+  if (!Number.isFinite(val) || val <= 0) return 0;
+  return /g/i.test(m[2]) ? Math.round(val * 1024) : Math.round(val);
+}
+
 export function evaluateHealth(
   snap: Partial<MemorySnapshot>,
   memCfg: Partial<MemoryGuardConfig> = {},
@@ -39,10 +47,20 @@ export function evaluateHealth(
   const taskCrit = Number(memCfg.taskMemCritMb || 6000);
 
   if (ls) {
+    const activeLimitMb = ls.has_gomemlimit ? parseLimitMb(ls.gomemlimit_value) : 0;
+    const cfgLimitMb = parseLimitMb(memCfg.gomemlimit || '3072MiB');
+    const growth = Number(snap.growth_mb_per_hour);
+    const isFalling = Number.isFinite(growth) && growth <= 0;
+    const withinActiveLimitAndCooling = activeLimitMb > 0
+      && ls.mem_mb < activeLimitMb * 0.85
+      && (isFalling || ls.mem_mb < activeLimitMb * 0.72);
+    const limitMismatchHint = activeLimitMb > 0 && cfgLimitMb > 0 && activeLimitMb !== cfgLimitMb
+      ? ` 当前进程沿用上次启动的 ${(activeLimitMb / 1024).toFixed(1).replace(/\.0$/, '')} GB 上限，新限额 ${(cfgLimitMb / 1024).toFixed(1).replace(/\.0$/, '')} GB 将在下次空闲重启生效。`
+      : '';
     if (ls.mem_mb >= lsMemCrit) {
-      addAlert('critical', `核心引擎内存过高（${Math.round(ls.mem_mb)} MB）`, `已超过 ${lsMemCrit} MB 高危线，建议先执行页面内存释放或在设置中配置核心引擎限额。`, '配置限额', 'settings-memory', { actionType: 'settings', actionCat: 'memory' });
-    } else if (ls.mem_mb >= lsMemWarn) {
-      addAlert('warn', `核心引擎内存偏高（${Math.round(ls.mem_mb)} MB）`, `已超过 ${lsMemWarn} MB 预警线，持续增长时可先归档闲置会话或释放页面堆。`, '查看进程', 'processes', { actionType: 'tab', actionPart: 'ls' });
+      addAlert('critical', `核心引擎内存过高（${Math.round(ls.mem_mb)} MB）`, `已超过 ${lsMemCrit} MB 高危线。可立即一键安全瘦身释放渲染器与缓存内存（不中断当前会话）。${limitMismatchHint}`, '一键瘦身', 'relieve', { actionType: 'relieve', actionPart: 'ls' });
+    } else if (ls.mem_mb >= lsMemWarn && !withinActiveLimitAndCooling) {
+      addAlert('warn', `核心引擎内存偏高（${Math.round(ls.mem_mb)} MB）`, `已超过 ${lsMemWarn} MB 预警线。可一键安全瘦身回收窗口堆与历史缓存，全程不断会话。${limitMismatchHint}`, '一键瘦身', 'relieve', { actionType: 'relieve', actionPart: 'ls' });
     }
     if (ls.total_fds >= lsFdsCrit) {
       addAlert('critical', `引擎文件打开数接近上限（${ls.total_fds} / 10,240）`, '已打开文件数逼近系统上限，容易引发保存失败或断连，建议立即归档闲置会话。', '立即归档', 'maintain', { actionType: 'maintain' });
@@ -63,7 +81,7 @@ export function evaluateHealth(
     addAlert('warn', `后台会话列表刷新偏频繁（${snap.rpc_listconv_rpm} 次/分）`, '短时间内重复拉取会话列表会推高引擎负载，可检查是否有多个侧边插件在同时轮询。', '查看进程', 'processes', { actionType: 'tab', actionPart: 'sc' });
   }
   if ((snap.renderers?.max_mb || 0) >= rendererWarn) {
-    addAlert('warn', `单个界面窗口内存偏高（${Math.round(snap.renderers?.max_mb || 0)} MB）`, '长对话页面积累了较多 DOM 与缓存，可点击下方「释放页面内存」温和回收。', '查看窗口', 'processes', { actionType: 'tab', actionPart: 'ren' });
+    addAlert('warn', `单个界面窗口内存偏高（${Math.round(snap.renderers?.max_mb || 0)} MB）`, '长对话页面积累了较多 DOM 与缓存，可一键安全瘦身温和回收（不刷新页面、不断会话）。', '一键瘦身', 'relieve', { actionType: 'relieve', actionPart: 'ren' });
   }
   for (const s of snap.sidecars || []) {
     const threshold = s.isSelf ? selfMemWarnMb : sidecarWarn;
@@ -77,7 +95,7 @@ export function evaluateHealth(
     }
   }
   if ((snap.swap?.used_mb || 0) >= swapWarn) {
-    addAlert('warn', `系统虚拟内存占用偏高（${Math.round(snap.swap?.used_mb || 0)} MB）`, '物理内存吃紧导致系统写入较多磁盘交换区，建议关闭空闲窗口或重启高占插件。', '查看进程', 'processes', { actionType: 'tab', actionPart: 'sc' });
+    addAlert('warn', `系统虚拟内存占用偏高（${Math.round(snap.swap?.used_mb || 0)} MB）`, '物理内存吃紧导致系统写入较多磁盘交换区，可一键安全瘦身回收窗口缓存与空闲插件。', '一键瘦身', 'relieve', { actionType: 'relieve', actionPart: 'sc' });
   }
   if (snap.hooks_health && !snap.hooks_health.ok) {
     addAlert('warn', snap.hooks_health.issue, '检测到异常的 Hook 配置，建议前往设置页检查。', '打开设置', 'settings-memory', { actionType: 'settings', actionCat: 'memory' });

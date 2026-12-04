@@ -70,6 +70,7 @@ export function renderSettingsEnhanceSectionsScript(): string {
     '    const uxOff = !cfg.modules.workspaceUx;',
     '    const subNote = function (txt) { return uxOff ? "需先在「按需模块注册表」开启工作区体验增强" : txt; };',
     '    const layoutSec = sectionHtml("appearance", "排版与面板布局", "实时应用到宿主窗口", [',
+    '      rowHtml("语言与更新说明 (Language)", "跟随系统自动识别中英文，或手动指定面板与更新日志语言", segHtml("language", cfg.language || "auto", [["auto", "跟随系统"], ["zh-CN", "简体中文"], ["en-US", "English"]])),',
     '      rowHtml("紧凑对话排版", subNote("适度收紧对话消息纵向留白，提高长对话信息密度"), switchHtml("ux.compactLayout", ux.compactLayout, "紧凑排版", uxOff), uxOff),',
     '      rowHtml("保持轮次导航大纲常显", subNote("防止右侧对话轮次导航指示器自动淡出隐藏"), switchHtml("ux.keepTurnOutline", ux.keepTurnOutline, "轮次大纲常显", uxOff), uxOff),',
     '      rowHtml("保持右侧 Overview 展开", subNote("切换会话时自动展开右侧总览面板"), switchHtml("ux.keepOverviewOpen", ux.keepOverviewOpen, "保持总览展开", uxOff), uxOff),',

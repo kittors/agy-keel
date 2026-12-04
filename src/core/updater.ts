@@ -1,14 +1,28 @@
 import { createHash } from 'node:crypto';
+import { existsSync, lstatSync } from 'node:fs';
+import { join } from 'node:path';
 import { requestLocalJson } from './http-client.ts';
+import { PLUGIN_ROOT } from './paths.ts';
+import { createUpdateApplier, type UpdateApplyStatus } from './updater-apply.ts';
+
+export type { UpdateApplyStatus };
 
 export interface UpdateCheckResult {
   ok: boolean;
   currentVersion: string;
   latestVersion?: string;
   hasUpdate?: boolean;
+  releaseName?: string;
+  publishedAt?: string;
+  releaseNotes?: string;
+  releaseNotesZh?: string;
+  releaseNotesEn?: string;
   releaseUrl?: string;
   tarballUrl?: string;
   checksumUrl?: string;
+  assetName?: string;
+  assetSize?: number;
+  installMode?: 'managed' | 'symlink-git' | 'symlink';
   error?: string;
 }
 
@@ -36,14 +50,66 @@ export function parseSha256Sums(text: unknown): Map<string, string> {
   return map;
 }
 
+export function splitBilingualReleaseNotes(rawBody: unknown): { zh: string; en: string } {
+  const text = String(rawBody || '').replace(/\r\n/g, '\n').trim();
+  if (!text) return { zh: '', en: '' };
+
+  const zhTag = text.match(/<!--\s*lang:zh\s*-->([\s\S]*?)<!--\s*\/lang:zh\s*-->/i);
+  const enTag = text.match(/<!--\s*lang:en\s*-->([\s\S]*?)<!--\s*\/lang:en\s*-->/i);
+  if (zhTag || enTag) {
+    const zh = (zhTag?.[1] || '').trim();
+    const en = (enTag?.[1] || '').trim();
+    return { zh: zh || en || text, en: en || zh || text };
+  }
+
+  const lines = text.split('\n');
+  const enIdx = lines.findIndex(l => /^#{1,2}\s+(?:English|What's\s+New(?:\s*\(EN\))?|Release\s+Notes\s*\(EN\))\s*$/i.test(l.trim()));
+  const zhIdx = lines.findIndex(l => /^#{1,2}\s+(?:简体中文|中文|更新内容(?:\s*\(ZH\))?|更新日志)\s*$/i.test(l.trim()));
+  if (enIdx !== -1 && zhIdx !== -1) {
+    const first = Math.min(enIdx, zhIdx);
+    const second = Math.max(enIdx, zhIdx);
+    const segA = lines.slice(first + 1, second).join('\n').replace(/^\s*---\s*$/gm, '').trim();
+    const segB = lines.slice(second + 1).join('\n').replace(/^\s*---\s*$/gm, '').trim();
+    const zh = zhIdx < enIdx ? segA : segB;
+    const en = enIdx < zhIdx ? segA : segB;
+    return { zh: zh || text, en: en || text };
+  }
+
+  const parts = text.split(/\n\s*---+\s*\n/).map(p => p.trim()).filter(Boolean);
+  if (parts.length === 2) {
+    const cjkRatio = (s: string) => {
+      const cjk = (s.match(/[\u4e00-\u9fff]/g) || []).length;
+      const lat = (s.match(/[A-Za-z]/g) || []).length;
+      return cjk / Math.max(1, cjk + lat);
+    };
+    const r0 = cjkRatio(parts[0]);
+    const r1 = cjkRatio(parts[1]);
+    if (r0 >= 0.25 && r1 < 0.08) return { zh: parts[0], en: parts[1] };
+    if (r1 >= 0.25 && r0 < 0.08) return { zh: parts[1], en: parts[0] };
+  }
+
+  return { zh: text, en: text };
+}
+
+export function detectInstallMode(rootDir = PLUGIN_ROOT): 'managed' | 'symlink-git' | 'symlink' {
+  try {
+    if (existsSync(join(rootDir, '.git'))) return 'symlink-git';
+    if (lstatSync(rootDir).isSymbolicLink()) return 'symlink';
+  } catch {}
+  return 'managed';
+}
+
 interface GithubReleasePayload {
   tag_name?: string;
+  name?: string;
+  body?: string;
+  published_at?: string;
   html_url?: string;
-  assets?: Array<{ name?: string; browser_download_url?: string }>;
+  assets?: Array<{ name?: string; size?: number; browser_download_url?: string }>;
 }
 
 export function createUpdateChecker(
-  { repo = 'kittors/agy-keel', currentVersion = '0.1.0', ttlMs = 15 * 60_000 } = {}
+  { repo = 'kittors/agy-keel', currentVersion = '0.1.0', ttlMs = 15 * 60_000, pluginRoot = PLUGIN_ROOT } = {}
 ) {
   let cache: { atMs: number; value: UpdateCheckResult | null } = { atMs: 0, value: null };
 
@@ -55,13 +121,15 @@ export function createUpdateChecker(
         'User-Agent': `agy-keel/${currentVersion}`,
         Accept: 'application/vnd.github+json'
       },
-      timeoutMs: 4500
+      timeoutMs: 6500
     });
 
+    const installMode = detectInstallMode(pluginRoot);
     if (!res.ok || !res.data?.tag_name) {
       const value: UpdateCheckResult = {
         ok: false,
         currentVersion,
+        installMode,
         error: res.status === 404 ? '仓库尚未发布正式 Release' : '检查更新暂时不可用'
       };
       cache = { atMs: nowMs, value };
@@ -72,19 +140,35 @@ export function createUpdateChecker(
     const assets = Array.isArray(res.data.assets) ? res.data.assets : [];
     const tarAsset = assets.find(a => String(a.name || '').endsWith('.tar.gz'));
     const sumAsset = assets.find(a => String(a.name || '') === 'SHA256SUMS.txt');
+    const rawBody = String(res.data.body || '').trim();
+    const notes = splitBilingualReleaseNotes(rawBody);
 
     const value: UpdateCheckResult = {
       ok: true,
       currentVersion,
       latestVersion,
       hasUpdate: compareSemver(latestVersion, currentVersion) > 0,
+      releaseName: String(res.data.name || res.data.tag_name || `v${latestVersion}`),
+      publishedAt: String(res.data.published_at || ''),
+      releaseNotes: rawBody,
+      releaseNotesZh: notes.zh,
+      releaseNotesEn: notes.en,
       releaseUrl: res.data.html_url || '',
       tarballUrl: tarAsset?.browser_download_url || '',
-      checksumUrl: sumAsset?.browser_download_url || ''
+      checksumUrl: sumAsset?.browser_download_url || '',
+      assetName: tarAsset?.name || '',
+      assetSize: Number(tarAsset?.size || 0),
+      installMode
     };
     cache = { atMs: nowMs, value };
     return value;
   }
 
-  return { check };
+  const applier = createUpdateApplier({ check, pluginRoot });
+
+  return {
+    check,
+    apply: applier.apply,
+    getStatus: applier.getStatus
+  };
 }

@@ -201,6 +201,7 @@ export function createSharedCdpHub({
           const beforeMb = toMb(beforeList.find(m => m.name === 'JSHeapUsedSize')?.value);
           await send('HeapProfiler.enable');
           await send('HeapProfiler.collectGarbage');
+          await send('Memory.forciblyPurgeMemory').catch(() => {});
           const afterList = (await send<{ metrics?: Array<{ name: string; value: number }> }>('Performance.getMetrics'))?.metrics || [];
           const afterMb = toMb(afterList.find(m => m.name === 'JSHeapUsedSize')?.value);
           return {

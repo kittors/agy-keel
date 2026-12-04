@@ -31,9 +31,9 @@ const DARK_VARS = `
     --sn-kpi-bg: linear-gradient(155deg, rgba(88, 155, 230, .065), #1a1d24 68%);
     --sn-menu-shadow: 0 14px 36px rgba(0, 0, 0, .52), inset 0 0 0 1px rgba(255, 255, 255, .10);
     --sn-e1: 0 10px 28px rgba(0, 0, 0, .48), inset 0 0 0 1px rgba(255, 255, 255, .09);
-    --sn-tip-bg: #2a2f3a;
-    --sn-tip-fg: #f3f4f6;
-    --sn-tip-shadow: 0 6px 20px rgba(0, 0, 0, .48), inset 0 0 0 1px rgba(255, 255, 255, .08);
+    --sn-tip-bg: rgba(32, 36, 45, .94);
+    --sn-tip-fg: #f2f4f8;
+    --sn-tip-shadow: 0 10px 26px rgba(0, 0, 0, .52), inset 0 0 0 1px rgba(255, 255, 255, .11);
     --sn-knob: #f3f4f6;
     --sn-knob-on: #ffffff;
     --sn-success: #4ade80;
@@ -61,6 +61,8 @@ const DARK_VARS = `
     --sn-tier-bg: #262c38;
     --sn-tier-fg: #f8fafc;
     --sn-tier-star: #f5cf7a;
+    --sn-sk-base: rgba(255, 255, 255, .064);
+    --sn-sk-shine: rgba(255, 255, 255, .095);
 `;
 
 export function renderFoundationTokensCss(): string {
@@ -156,9 +158,9 @@ export function renderFoundationTokensCss(): string {
     --sn-kpi-bg: linear-gradient(155deg, rgba(47, 117, 195, .038), #ffffff 68%);
     --sn-menu-shadow: 0 12px 32px rgba(15, 23, 42, .12), 0 2px 6px rgba(15, 23, 42, .05), 0 0 0 1px rgba(15, 23, 42, .07);
     --sn-e1: 0 8px 24px rgba(15, 23, 42, .10), 0 0 0 1px rgba(15, 23, 42, .07);
-    --sn-tip-bg: #18181b;
-    --sn-tip-fg: #fafafa;
-    --sn-tip-shadow: 0 6px 18px rgba(15, 23, 42, .15);
+    --sn-tip-bg: rgba(255, 255, 255, .94);
+    --sn-tip-fg: #111827;
+    --sn-tip-shadow: 0 8px 24px rgba(15, 23, 42, .11), 0 1px 3px rgba(15, 23, 42, .06), inset 0 0 0 1px rgba(15, 23, 42, .085);
     --sn-knob: #ffffff;
     --sn-knob-on: #ffffff;
     --sn-success: #248a3d;
@@ -186,6 +188,8 @@ export function renderFoundationTokensCss(): string {
     --sn-tier-bg: #1e2128;
     --sn-tier-fg: #f8fafc;
     --sn-tier-star: #f3c86b;
+    --sn-sk-base: rgba(15, 23, 42, .056);
+    --sn-sk-shine: rgba(255, 255, 255, .78);
   }
 
   [data-theme="dark"] {${DARK_VARS}}

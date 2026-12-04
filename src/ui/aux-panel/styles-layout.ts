@@ -28,6 +28,7 @@ export function renderAuxLayoutCss(): string {
       }
       .mg-tab-dot { width: 5px; height: 5px; border-radius: var(--sn-r-full); background: var(--sn-warning); flex: none; }
       .mg-tab-dot[data-status="CRITICAL"] { background: var(--sn-danger); }
+      .mg-upd-dot { position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--sn-accent); box-shadow: 0 0 0 1.5px var(--sn-canvas); pointer-events: none; }
       .mg-tools { display: flex; align-items: center; gap: 2px; flex: none; }
       .mg-tools-sep { width: 1px; height: 14px; background: var(--sn-line); margin: 0 3px; flex: none; }
 
@@ -66,11 +67,13 @@ export function renderAuxLayoutCss(): string {
         background: var(--sn-danger-bg); color: var(--sn-danger-ink);
         box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sn-danger) 25%, transparent);
       }
+      .mg-alert-top { display: flex; align-items: center; gap: 4px; }
       .mg-alert-hd {
-        all: unset; box-sizing: border-box; width: 100%;
+        all: unset; box-sizing: border-box; flex: 1; min-width: 0;
         display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 8px; cursor: pointer;
         font: 500 12px/17px var(--sn-sans); transition: background-color 130ms var(--sn-ease-out);
       }
+      .mg-alert-quick { flex: none; margin-right: 4px; min-width: 74px; }
       @media (hover: hover) { .mg-alert-hd:hover { background: var(--sn-row-hover); } }
       .mg-alert-txt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sn-label); font-weight: 500; }
       .mg-alert-more { font: 500 11px/1 var(--sn-sans); opacity: .88; flex: none; }
@@ -85,7 +88,7 @@ export function renderAuxLayoutCss(): string {
       .mg-alert-item-body { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
       .mg-alert-item-t { font: 500 12px/17px var(--sn-sans); color: var(--sn-label); }
       .mg-alert-item-d { font: 400 11px/16px var(--sn-sans); color: var(--sn-label2); }
-      .mg-alert-act { flex: none; }
+      .mg-alert-act { flex: none; min-width: 74px; }
 
       /* 纯白发丝描边单层卡片 */
       .mg-card {
@@ -108,7 +111,7 @@ export function renderAuxLayoutCss(): string {
 
       .mg-bar-wrap { display: flex; flex-direction: column; gap: 10px; }
       .mg-seg-bar { display: flex; align-items: stretch; gap: 3px; height: 7px; width: 100%; }
-      .mg-seg-piece { min-width: 6px; border-radius: var(--sn-r-full); cursor: pointer; transition: opacity 150ms var(--sn-ease-out), transform 160ms var(--sn-ease-out-strong); }
+      .mg-seg-piece { min-width: 6px; border-radius: var(--sn-r-full); cursor: pointer; transition: flex-grow 420ms var(--sn-ease-out-strong), opacity 150ms var(--sn-ease-out), transform 160ms var(--sn-ease-out-strong); }
       .mg-seg-piece[data-part="ls"] { background: var(--sn-viz-1); }
       .mg-seg-piece[data-part="ren"] { background: var(--sn-viz-2); }
       .mg-seg-piece[data-part="gpu"] { background: var(--sn-viz-3); }

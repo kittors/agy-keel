@@ -3,153 +3,123 @@ import '../types.d.ts';
 const api = window.__AGY_KEEL__;
 if (api) {
   const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'PRE', 'CODE', 'TEXTAREA', 'SVG', 'CANVAS', 'IFRAME', 'PATH']);
-  const SKIP_ANCESTOR_SEL = 'pre, code, article, [class*="markdown"], [class*="prose"], [contenteditable="true"], [data-agy-ext-root], a[href^="/c/"]';
-  const origTextMap = new Map<Node, string>();
+  const SKIP_SEL = 'pre,code,article,[class*="markdown"],[class*="prose"],[contenteditable="true"],[data-agy-ext-root],a[href^="/c/"]';
+  const origMap = new Map<Node, string>();
   const extraDict: Record<string, string> = {};
-  let mergedDict: Record<string, string> | null = null;
-  let lastBaseRef: Record<string, string> | null | undefined = null;
-  let mutateTimer: ReturnType<typeof setTimeout> | null = null;
+  let merged: Record<string, string> | null = null;
+  let lower: Record<string, string> | null = null;
+  let lastRef: Record<string, string> | null | undefined = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
 
   const getDict = (): Record<string, string> | null => {
     const base = api.getBoot()?.i18nDict;
     if (!base && !Object.keys(extraDict).length) return null;
-    if (!mergedDict || lastBaseRef !== base) {
-      lastBaseRef = base;
-      mergedDict = Object.assign({}, extraDict, base || {});
+    if (!merged || lastRef !== base) {
+      lastRef = base;
+      merged = Object.assign({}, extraDict, base || {});
+      lower = {};
+      for (const k in merged) if (k.length >= 4) lower[k.toLowerCase()] = merged[k];
     }
-    return mergedDict;
+    return merged;
   };
 
-  const lookupExact = (raw: string, dict: Record<string, string>): string | null => {
-    if (dict[raw]) return dict[raw];
-    const noDot = raw.endsWith('.') ? raw.slice(0, -1) : '';
-    if (noDot && dict[noDot]) return dict[noDot];
-    const withDot = !raw.endsWith('.') ? `${raw}.` : '';
-    if (withDot && dict[withDot]) return dict[withDot];
+  const lookup = (raw: string, d: Record<string, string>): string | null => {
+    const n = raw.replace(/\s+/g, ' ');
+    const h = d[n] || (n.endsWith('.') ? d[n.slice(0, -1)] : d[`${n}.`]);
+    if (h) return h;
+    if (lower && n.length >= 4) {
+      const l = n.toLowerCase();
+      return lower[l] || (l.endsWith('.') ? lower[l.slice(0, -1)] : lower[`${l}.`]) || null;
+    }
     return null;
   };
 
-  const translateDynamic = (raw: string, dict: Record<string, string>): string | null => {
-    const exact = lookupExact(raw, dict);
+  const RULES: Array<[RegExp, (m: RegExpExecArray, d: Record<string, string>) => string]> = [
+    [/^Show\s+(\d+)\s+More$/i, m => `展开其余 ${m[1]} 项`],
+    [/^(?:Show|See)\s+all\s*\((\d+)\)$/i, m => `查看全部 (${m[1]})`],
+    [/^(\d+)\s+tasks?\s+running$/i, m => `${m[1]} 个任务运行中`],
+    [/^(\d+)\s+files?\s+changed$/i, m => `已修改 ${m[1]} 个文件`],
+    [/^(\d+)\s+subagents?\s+running$/i, m => `${m[1]} 个子代理运行中`],
+    [/^Thought for\s+(.+)$/i, m => `思考用时 ${m[1]}`],
+    [/^Worked for\s+(.+)$/i, m => `用时 ${m[1]}`],
+    [/^(\d+)\s+tools?\s+(enabled|disabled)$/i, m => `已${m[2][0] === 'e' || m[2][0] === 'E' ? '启用' : '停用'} ${m[1]} 个工具`],
+    [/^(\d+)\s+selected$/i, m => `已选 ${m[1]} 项`],
+    [/^Small holiday details through\s+(.+)$/i, m => `至 ${m[1]} 的节日小装饰`],
+    [/^Configure what the agent can do in local and .+ conversations\.?$/i, () => '配置智能体在本地和云端会话中可执行的操作。'],
+    [/^When toggled on,\s+(.+?)\s+collects usage data to help Google enhance performance and features\.?$/i, m => `开启后，${m[1]} 将收集使用数据以帮助 Google 改进性能与功能。`],
+    [/^Receive product updates, tips, and promotions from Google\s+(.+?)\s+via email\.?$/i, m => `通过邮件接收来自 Google ${m[1]} 的产品更新、使用技巧与活动信息。`],
+    [/^Manage\s+(.+?)\s+(?:desktop|app|application)\s+settings\.?$/i, m => `管理 ${m[1]} 应用设置。`],
+    [/^Choose\s+(.+?)'s Voice$/i, m => `选择 ${m[1]} 的语音`],
+    [/^(.+?)\s+\(experimental\)$/i, (m, d) => `${lookup(m[1], d) || m[1]}（实验性）`],
+    [/^(Organization|Project ID|Your plan):\s*(.+)$/i, m => `${m[1][0] === 'O' ? '组织' : m[1][0] === 'P' ? '项目 ID' : '当前方案'}：${m[2]}`]
+  ];
+
+  const translate = (raw: string, d: Record<string, string>): string | null => {
+    const exact = lookup(raw, d);
     if (exact) return exact;
-    let m: RegExpExecArray | null;
-    if ((m = /^Show\s+(\d+)\s+More$/i.exec(raw))) return `展开其余 ${m[1]} 项`;
-    if ((m = /^(?:Show|See)\s+all\s*\((\d+)\)$/i.exec(raw))) return `查看全部 (${m[1]})`;
-    if ((m = /^(\d+)\s+tasks?\s+running$/i.exec(raw))) return `${m[1]} 个任务运行中`;
-    if ((m = /^Thought for\s+(.+)$/i.exec(raw))) return `思考用时 ${m[1]}`;
-    if ((m = /^Worked for\s+(.+)$/i.exec(raw))) return `用时 ${m[1]}`;
-    if ((m = /^(\d+)\s+tools?\s+enabled$/i.exec(raw))) return `已启用 ${m[1]} 个工具`;
-    if ((m = /^(\d+)\s+tools?\s+disabled$/i.exec(raw))) return `已停用 ${m[1]} 个工具`;
-    if ((m = /^(\d+)\s+selected$/i.exec(raw))) return `已选 ${m[1]} 项`;
-    if (/^Configure what the agent can do in local and .+ conversations\.?$/i.test(raw)) {
-      return '配置智能体在本地和云端会话中可执行的操作。';
+    for (const [re, fn] of RULES) {
+      const m = re.exec(raw);
+      if (m) return fn(m, d);
     }
-    if ((m = /^When toggled on,\s+(.+?)\s+collects usage data to help Google enhance performance and features\.?$/i.exec(raw))) {
-      return `开启后，${m[1]} 将收集使用数据以帮助 Google 改进性能与功能。`;
-    }
-    if ((m = /^Receive product updates, tips, and promotions from Google\s+(.+?)\s+via email\.?$/i.exec(raw))) {
-      return `通过邮件接收来自 Google ${m[1]} 的产品更新、使用技巧与活动信息。`;
-    }
-    if ((m = /^Manage\s+(.+?)\s+(?:desktop|app|application)\s+settings\.?$/i.exec(raw))) {
-      return `管理 ${m[1]} 应用设置。`;
-    }
-    if ((m = /^Choose\s+(.+?)'s Voice$/i.exec(raw))) return `选择 ${m[1]} 的语音`;
-    if ((m = /^(.+?)\s+\(experimental\)$/i.exec(raw))) {
-      const inner = lookupExact(m[1], dict);
-      return `${inner || m[1]}（实验性）`;
-    }
-    if ((m = /^Organization:\s*(.+)$/i.exec(raw))) return `组织：${m[1]}`;
-    if ((m = /^Project ID:\s*(.+)$/i.exec(raw))) return `项目 ID：${m[1]}`;
-    if ((m = /^Your plan:\s*(.+)$/i.exec(raw))) return `当前方案：${m[1]}`;
     return null;
   };
 
-  const shouldSkipElement = (el: Element | null): boolean => {
-    if (!el || el.nodeType !== 1) return true;
-    if (SKIP_TAGS.has(el.tagName)) return true;
-    if (el.closest(SKIP_ANCESTOR_SEL)) return true;
-    return false;
-  };
-
-  const translateNodes = (dict: Record<string, string> | null | undefined): void => {
-    if (!dict || !document.body) return;
-
-    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
+  const run = (d: Record<string, string> | null | undefined): void => {
+    if (!d || !document.body) return;
+    const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
       acceptNode(node) {
-        const parent = node.parentElement;
-        if (shouldSkipElement(parent)) return NodeFilter.FILTER_REJECT;
-        const val = node.nodeValue;
-        if (!val || val.length > 260) return NodeFilter.FILTER_SKIP;
-        const trimmed = val.trim();
-        if (!trimmed || !/[A-Za-z]/.test(trimmed)) return NodeFilter.FILTER_SKIP;
-        return NodeFilter.FILTER_ACCEPT;
+        const p = node.parentElement;
+        if (!p || SKIP_TAGS.has(p.tagName) || p.closest(SKIP_SEL)) return NodeFilter.FILTER_REJECT;
+        const v = node.nodeValue;
+        if (!v || v.length > 260) return NodeFilter.FILTER_SKIP;
+        const t = v.trim();
+        return t && /[A-Za-z]/.test(t) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
       }
     });
-
     const hits: Node[] = [];
-    let cur: Node | null;
-    while ((cur = walker.nextNode())) hits.push(cur);
-
+    for (let c: Node | null; (c = w.nextNode()); ) hits.push(c);
     for (const node of hits) {
       const raw = node.nodeValue || '';
-      const trimmed = raw.trim();
-      const mapped = translateDynamic(trimmed, dict);
-      if (mapped && mapped !== trimmed) {
-        if (!origTextMap.has(node)) origTextMap.set(node, raw);
-        const idx = raw.indexOf(trimmed);
-        const lead = raw.slice(0, idx);
-        const tail = raw.slice(idx + trimmed.length);
-        node.nodeValue = `${lead}${mapped}${tail}`;
+      const t = raw.trim();
+      const mapped = translate(t, d);
+      if (mapped && mapped !== t) {
+        if (!origMap.has(node)) origMap.set(node, raw);
+        const i = raw.indexOf(t);
+        node.nodeValue = `${raw.slice(0, i)}${mapped}${raw.slice(i + t.length)}`;
       }
     }
-
-    const inputs = document.querySelectorAll('input[placeholder], textarea[placeholder]');
-    for (const el of inputs) {
-      if (el.closest('[data-agy-ext-root]')) continue;
+    document.querySelectorAll('input[placeholder],textarea[placeholder]').forEach(el => {
+      if (el.closest('[data-agy-ext-root]')) return;
       const ph = (el.getAttribute('placeholder') || '').trim();
-      if (!ph || !/[A-Za-z]/.test(ph)) continue;
-      const mapped = translateDynamic(ph, dict);
+      if (!ph || !/[A-Za-z]/.test(ph)) return;
+      const mapped = translate(ph, d);
       if (mapped && mapped !== ph) {
-        if (!el.hasAttribute('data-keel-i18n-ph-orig')) {
-          el.setAttribute('data-keel-i18n-ph-orig', ph);
-        }
+        if (!el.hasAttribute('data-keel-i18n-ph-orig')) el.setAttribute('data-keel-i18n-ph-orig', ph);
         el.setAttribute('placeholder', mapped);
       }
-    }
+    });
   };
 
-  const scheduleTranslate = (): void => {
-    if (mutateTimer) return;
-    mutateTimer = setTimeout(() => {
-      mutateTimer = null;
-      translateNodes(getDict());
-    }, 100);
+  const schedule = (): void => {
+    if (timer) return;
+    timer = setTimeout(() => { timer = null; run(getDict()); }, 100);
   };
 
   api.mergeI18nDict = (patch: Record<string, string>) => {
     if (!patch || typeof patch !== 'object') return;
     Object.assign(extraDict, patch);
-    mergedDict = null;
-    scheduleTranslate();
+    merged = null;
+    schedule();
   };
 
   api.registerSlice('i18n', {
-    init() {
-      api.registerFastMutate?.('i18n', scheduleTranslate);
-      translateNodes(getDict());
-    },
-    onTick() {
-      translateNodes(getDict());
-    },
+    init() { api.registerFastMutate?.('i18n', schedule); run(getDict()); },
+    onTick() { run(getDict()); },
     dispose() {
-      if (mutateTimer) { clearTimeout(mutateTimer); mutateTimer = null; }
+      if (timer) { clearTimeout(timer); timer = null; }
       api.unregisterFastMutate?.('i18n');
-      for (const [node, orig] of origTextMap.entries()) {
-        try {
-          if (node && node.parentNode) node.nodeValue = orig;
-        } catch {}
-      }
-      origTextMap.clear();
+      for (const [node, orig] of origMap) try { if (node.parentNode) node.nodeValue = orig; } catch {}
+      origMap.clear();
       document.querySelectorAll('[data-keel-i18n-ph-orig]').forEach(el => {
         const orig = el.getAttribute('data-keel-i18n-ph-orig');
         if (orig) el.setAttribute('placeholder', orig);

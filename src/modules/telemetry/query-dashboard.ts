@@ -1,4 +1,5 @@
 import { normalizeEmail } from './accounts.ts';
+import { computeConcurrencyMetrics } from './concurrency.ts';
 import { aggregateCanonicalModelRows, canonicalModelDisplayName, classifyHealthCellState } from './pricing.ts';
 import type { SqlParam, TimeBounds } from './sqlite.ts';
 import {
@@ -326,6 +327,8 @@ export function getDashboard(
     };
   });
 
+  const realtime = computeConcurrencyMetrics(store, nowMs, tf, acctFilter);
+
   return {
     available: true,
     range: bounds.range,
@@ -335,6 +338,7 @@ export function getDashboard(
     dateStart: fmtSlashDate(winStart),
     dateEnd: fmtSlashDate(winEnd),
     lastSyncMs: ctx.getLastSyncMs(),
+    realtime,
     accounts,
     totals: {
       requests: reqCount,

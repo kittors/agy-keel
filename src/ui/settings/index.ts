@@ -64,16 +64,31 @@ export function renderSettingsViewHtml({
     <div id="st-scroll" class="st-scroll">
       <div class="st-wrap">
         <main id="settings-root" style="display:flex;flex-direction:column;gap:16px;">
-          <div class="st-group" style="padding:16px;display:flex;flex-direction:column;gap:12px;">
-            <div class="sn-sk" style="height:16px;width:120px;"></div>
-            <div class="sn-sk" style="height:42px;width:100%;"></div>
-            <div class="sn-sk" style="height:42px;width:100%;"></div>
-          </div>
-          <div class="st-group" style="padding:16px;display:flex;flex-direction:column;gap:12px;">
-            <div class="sn-sk" style="height:16px;width:140px;"></div>
-            <div class="sn-sk" style="height:36px;width:100%;"></div>
-            <div class="sn-sk" style="height:36px;width:100%;"></div>
-          </div>
+          <section class="st-sec sn-sk-in" data-skel="settings" aria-hidden="true">
+            <div class="st-sec-hd">
+              <span class="sn-sk" style="width:116px;height:14px;"></span>
+              <span class="sn-sk" style="width:98px;height:12px;"></span>
+            </div>
+            <div class="st-group">
+              <div class="st-row"><div class="st-row-main" style="gap:6px;"><span class="sn-sk" style="width:42%;height:14px;"></span><span class="sn-sk" style="width:76%;height:12px;"></span></div><div class="st-row-right"><span class="sn-sk sn-sk-pill" style="width:38px;height:22px;"></span></div></div>
+              <div class="st-row"><div class="st-row-main" style="gap:6px;"><span class="sn-sk" style="width:48%;height:14px;"></span><span class="sn-sk" style="width:68%;height:12px;"></span></div><div class="st-row-right"><span class="sn-sk sn-sk-pill" style="width:38px;height:22px;"></span></div></div>
+              <div class="st-row"><div class="st-row-main" style="gap:6px;"><span class="sn-sk" style="width:38%;height:14px;"></span><span class="sn-sk" style="width:72%;height:12px;"></span></div><div class="st-row-right"><span class="sn-sk sn-sk-pill" style="width:38px;height:22px;"></span></div></div>
+              <div class="st-row"><div class="st-row-main" style="gap:6px;"><span class="sn-sk" style="width:45%;height:14px;"></span><span class="sn-sk" style="width:64%;height:12px;"></span></div><div class="st-row-right"><span class="sn-sk sn-sk-pill" style="width:38px;height:22px;"></span></div></div>
+              <div class="st-row"><div class="st-row-main" style="gap:6px;"><span class="sn-sk" style="width:34%;height:14px;"></span><span class="sn-sk" style="width:58%;height:12px;"></span></div><div class="st-row-right"><span class="sn-sk sn-sk-pill" style="width:38px;height:22px;"></span></div></div>
+              <div class="st-row"><div class="st-row-main" style="gap:6px;"><span class="sn-sk" style="width:40%;height:14px;"></span><span class="sn-sk" style="width:66%;height:12px;"></span></div><div class="st-row-right"><span class="sn-sk sn-sk-pill" style="width:38px;height:22px;"></span></div></div>
+            </div>
+          </section>
+          <section class="st-sec sn-sk-in" aria-hidden="true">
+            <div class="st-sec-hd">
+              <span class="sn-sk" style="width:128px;height:14px;"></span>
+              <span class="sn-sk" style="width:84px;height:12px;"></span>
+            </div>
+            <div class="st-group">
+              <div class="st-row"><div class="st-row-main" style="gap:6px;"><span class="sn-sk" style="width:40%;height:14px;"></span><span class="sn-sk" style="width:70%;height:12px;"></span></div><div class="st-row-right"><span class="sn-sk sn-sk-pill" style="width:128px;height:26px;"></span></div></div>
+              <div class="st-row"><div class="st-row-main" style="gap:6px;"><span class="sn-sk" style="width:36%;height:14px;"></span><span class="sn-sk" style="width:62%;height:12px;"></span></div><div class="st-row-right"><span class="sn-sk sn-sk-pill" style="width:38px;height:22px;"></span></div></div>
+              <div class="st-row"><div class="st-row-main" style="gap:6px;"><span class="sn-sk" style="width:44%;height:14px;"></span><span class="sn-sk" style="width:74%;height:12px;"></span></div><div class="st-row-right"><span class="sn-sk sn-sk-pill" style="width:112px;height:26px;"></span></div></div>
+            </div>
+          </section>
         </main>
       </div>
     </div>

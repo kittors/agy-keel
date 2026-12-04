@@ -38,7 +38,7 @@ export const DEFAULT_CONFIG: KeelConfig = Object.freeze({
     workspaceUx: true,
     i18n: false
   }),
-  language: 'zh-CN',
+  language: 'auto',
   currency: 'USD',
   tokenUnit: 'compact',
   overviewRange: '7d',

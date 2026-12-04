@@ -39,7 +39,7 @@ export function renderAuxPanelTemplate(params: AuxTemplateParams): string {
         </div>
         <div class="mg-tools">
           <button id="btn-refresh" type="button" class="sn-btn sn-ghost sn-ibtn" data-tip="立即刷新" aria-label="立即刷新">${icons.refresh}</button>
-          <button id="btn-settings" type="button" class="sn-btn sn-ghost sn-ibtn" data-tip="Keel 设置" aria-label="Keel 设置">${icons.settings}</button>
+          <button id="btn-settings" type="button" class="sn-btn sn-ghost sn-ibtn" data-tip="Keel 设置" aria-label="Keel 设置">${icons.settings}<span id="settings-upd-dot" class="mg-upd-dot" hidden aria-hidden="true"></span></button>
           <span id="tools-close-sep" class="mg-tools-sep" hidden aria-hidden="true"></span>
           <button id="btn-close-drawer" type="button" class="sn-btn sn-ghost sn-ibtn" data-tip="关闭面板" aria-label="关闭面板" hidden>${icons.xClose}</button>
         </div>
@@ -58,13 +58,22 @@ export function renderAuxPanelTemplate(params: AuxTemplateParams): string {
         <button id="btn-cdp-relaunch" type="button" class="sn-btn sn-primary sn-sm mg-cdp-btn"><span class="sn-txt">以调试模式重启</span></button>
       </div>
       <section id="pane-monitor" class="mg-pane is-narrow" role="tabpanel"${safeTab !== 'monitor' ? ' hidden' : ''}>
+        <div id="monitor-skel" class="keel-tab-stage"></div>
+        <div id="monitor-real" class="keel-tab-stage" hidden>
         <div id="alert-card" class="mg-alert-card" hidden>
-          <button id="alert-toggle" type="button" class="sn-item mg-alert-hd" aria-expanded="false">
-            ${icons.warning}
-            <span id="alert-text" class="mg-alert-txt"></span>
-            <span id="alert-more" class="mg-alert-more"></span>
-            <span class="mg-alert-chev">${icons.chevronDown}</span>
-          </button>
+          <div class="mg-alert-top">
+            <button id="alert-toggle" type="button" class="sn-item mg-alert-hd" aria-expanded="false">
+              ${icons.warning}
+              <span id="alert-text" class="mg-alert-txt"></span>
+              <span id="alert-more" class="mg-alert-more"></span>
+              <span class="mg-alert-chev">${icons.chevronDown}</span>
+            </button>
+            <button id="alert-quick-act" type="button" class="sn-btn sn-soft sn-sm mg-alert-quick" hidden>
+              <span class="sn-txt">一键瘦身</span>
+              <span class="mg-busy-layer">${loaderArc}</span>
+              <span class="mg-ok-layer">${icons.check}<span class="mg-ok-txt">已完成</span></span>
+            </button>
+          </div>
           <div class="mg-alert-drawer"><div class="mg-alert-drawer-in"><div id="alert-list" class="mg-alert-list"></div></div></div>
         </div>
 
@@ -164,6 +173,7 @@ export function renderAuxPanelTemplate(params: AuxTemplateParams): string {
             <span class="mg-ok-layer">${icons.check}<span class="mg-ok-txt">已完成</span></span>
           </button>
         </div>
+        </div>
       </section>
 
       <section id="pane-processes" class="mg-pane" style="max-width:860px;" role="tabpanel"${safeTab !== 'processes' ? ' hidden' : ''}>
@@ -177,6 +187,7 @@ export function renderAuxPanelTemplate(params: AuxTemplateParams): string {
           <div class="keel-search-wrap">${icons.search}<input id="proc-search-in" class="sn-input keel-search-in" type="search" placeholder="搜索项目、会话或端口…" aria-label="筛选进程"/></div>
         </div>
         <div id="proc-stage" class="keel-tab-stage">
+          <div id="proc-skel" class="keel-tab-stage" hidden></div>
           <div id="proc-session-groups" class="keel-sg-stack"></div>
           <div id="proc-core-group" class="mg-group" hidden>
             <div class="mg-group-hd"><span class="mg-group-title">系统核心进程</span><span id="core-summary" class="mg-group-meta">--</span></div>

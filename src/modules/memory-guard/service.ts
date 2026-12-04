@@ -27,6 +27,7 @@ import {
 import type { ConfigStore, MemoryGuardConfig } from '../../types/config.ts';
 import type { MemorySnapshot, ProcessInfo } from '../../types/memory.ts';
 import { collectSystemSnapshot, computeGrowthSlopeMbPerHour } from './collector.ts';
+import { runSafeMemoryRelief } from './relieve.ts';
 import {
   archiveIdleBrainPngs,
   archiveStaleCliDbs,
@@ -315,6 +316,16 @@ export function createMemoryGuardModule({
       return res;
     },
     runMaintenance,
+    async relievePressure() {
+      return runSafeMemoryRelief({
+        getMemoryConfig: () => configStore.get().memory,
+        refresh,
+        triggerGc: (targetId = null) => (cdpHub ? cdpHub.triggerGentleGc({ targetId }) : Promise.resolve({ ok: false, reclaimedMb: 0, pagesProcessed: 0 })),
+        runMaintenance,
+        restartSidecar: (pid: unknown) => restartSidecarProcess({ pid, rawProcs: latestProcs }),
+        appendAlert
+      });
+    },
     async applyLauncherGuard() {
       const cfg = configStore.get();
       const res = await ensureLauncherMemLimit(launcherPaths, cfg.memory);
