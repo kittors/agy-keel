@@ -6,6 +6,7 @@ import { buildPluginSidecarBaseUrl, createSharedCdpHub } from '../core/cdp-hub.t
 import type { SharedCdpHub } from '../core/cdp-hub.ts';
 import { createConfigStore } from '../core/config.ts';
 import { destroyHttpAgents } from '../core/http-client.ts';
+import { maybeTrimHeap } from '../core/heap-trim.ts';
 import { PLUGIN_ROOT } from '../core/paths.ts';
 import { createModuleRegistry } from '../core/registry.ts';
 import type { ModuleRegistry } from '../core/registry.ts';
@@ -123,11 +124,14 @@ export async function startKeelMicrokernel({
       }
 
       if (url.pathname === '/health') {
+        const mu = process.memoryUsage();
         sendJson(res, 200, {
           ok: true,
           name: 'agy-keel',
           version: VERSION,
-          rssMb: Number((process.memoryUsage().rss / (1024 * 1024)).toFixed(1)),
+          rssMb: Number((mu.rss / (1024 * 1024)).toFixed(1)),
+          heapUsedMb: Number((mu.heapUsed / (1024 * 1024)).toFixed(1)),
+          heapTotalMb: Number((mu.heapTotal / (1024 * 1024)).toFixed(1)),
           modules: registry.stats(),
           cdp: cdpHub.getStatus()
         });
@@ -202,9 +206,12 @@ export async function startKeelMicrokernel({
           pluginVersion: VERSION,
           spotlightSnapshot: getSpotlight()?.getSnapshot() || null,
           memorySnapshot: getMemoryGuard()?.getSnapshot() || null,
-          quotaSnapshot: quotaSnap
+          quotaSnapshot: quotaSnap,
+          lazyCode: true
         });
       }, 6000);
+      const bootTrim = setTimeout(() => maybeTrimHeap(16, 0), 12_000);
+      bootTrim.unref?.();
     });
   }
 

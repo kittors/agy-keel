@@ -97,10 +97,12 @@ if (cpRt.api) {
     const t = resolveTelemetryForConv(convId, state);
     const quota = state?.quota;
 
-    if (convId && (!t || !(Number(t.totalTokens) > 0) || (cpRt.activeDetailedCache.id !== convId && Date.now() - cpRt.activeDetailedCache.ts > 6000))) {
-      if (Date.now() - cpRt.activeDetailedCache.ts > 4500 || cpRt.activeDetailedCache.id !== convId) {
-        fetchSessionDetailed(convId, false);
-      }
+    const cachedTot = Number(cpRt.activeDetailedCache.data?.totalTokens || 0);
+    const needRefresh = !t || !(Number(t.totalTokens) > 0) || typeof t.contextPercent !== 'number'
+      || (cpRt.activeDetailedCache.id !== convId)
+      || (Number(t.totalTokens) > cachedTot && Date.now() - cpRt.activeDetailedCache.ts > 6000);
+    if (convId && needRefresh && (Date.now() - cpRt.activeDetailedCache.ts > 4500 || cpRt.activeDetailedCache.id !== convId)) {
+      fetchSessionDetailed(convId, false);
     }
     if (!t || !(Number(t.totalTokens) > 0)) {
       document.getElementById(CP_CHIP_ID)?.remove();

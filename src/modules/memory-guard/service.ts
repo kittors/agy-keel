@@ -3,6 +3,7 @@ import { appendFileSync, existsSync, readFileSync, statSync, writeFileSync } fro
 import { join } from 'node:path';
 import type { SharedCdpHub } from '../../core/cdp-hub.ts';
 import { atomicWriteJson } from '../../core/config.ts';
+import { maybeTrimHeap } from '../../core/heap-trim.ts';
 import {
   ALERTS_LOG_PATH,
   ARCHIVE_BRAIN_DIR,
@@ -182,6 +183,7 @@ export function createMemoryGuardModule({
       if (includeHotspots || !latestHotspots) latestHotspots = scanFdHotspots(archivePaths, cfg.memory);
       if (includePages && cdpHub) cleanSnap.renderer_pages = await cdpHub.inspectRendererHeaps();
       latestSnapshot = cleanSnap;
+      maybeTrimHeap(20, 45_000);
       return cleanSnap;
     })();
     try {

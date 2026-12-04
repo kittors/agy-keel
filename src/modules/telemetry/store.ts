@@ -1,3 +1,4 @@
+import { maybeTrimHeap } from '../../core/heap-trim.ts';
 import { ANTIGRAVITY_DIR, CLI_CONVERSATIONS_DIR, CONVERSATIONS_DIR, USAGE_DB_PATH } from '../../core/paths.ts';
 import type { AccountDirectory } from './accounts.ts';
 import { loadAccountDirectory } from './accounts.ts';
@@ -7,6 +8,8 @@ import type { DashboardQueryOptions, RequestsQueryOptions } from './query-dashbo
 import { getDashboard, queryRequests } from './query-dashboard.ts';
 import type { LiveQuotaInput } from './query-quota.ts';
 import { getQuotaDashboard } from './query-quota.ts';
+import type { LightSessionSummary } from './query-light.ts';
+import { buildFallbackLightSummary, getBatchLightSummaries } from './query-light.ts';
 import type { SessionFallbackUsage, SessionSummary, SessionSummaryOptions } from './query-session.ts';
 import { getSessionSummary } from './query-session.ts';
 import type { SqliteDb } from './sqlite.ts';
@@ -27,6 +30,8 @@ export interface TelemetryStore {
   syncAll(opts?: { maxFilesPerScan?: number; offset?: number; nowMs?: number }): SyncAllResult;
   syncSingleDbFile(filePath: string, source: string, nowMs?: number): number;
   getWaitingStep(conversationId: string): WaitingStepInfo | null;
+  getBatchLightSummaries(conversationIds: readonly string[]): Map<string, LightSessionSummary>;
+  buildFallbackLightSummary(conversationId: string, fallback?: SessionFallbackUsage | null): LightSessionSummary | null;
   getSessionSummary(conversationId: string, fallback?: SessionFallbackUsage | null, opts?: SessionSummaryOptions): SessionSummary | null;
   getDashboard(opts?: DashboardQueryOptions): Record<string, unknown>;
   getQuotaDashboard(liveQuota?: LiveQuotaInput | null): Record<string, unknown>;
@@ -53,6 +58,8 @@ export function createTelemetryStore({
   let syncTimer: ReturnType<typeof setInterval> | null = null;
   let backfillTimer: ReturnType<typeof setTimeout> | null = null;
   let lastSyncMs = 0;
+  let writeEpoch = 0;
+  let lightCache: { epoch: number; key: string; map: Map<string, LightSessionSummary> } | null = null;
   const stepStatsCache = new Map<string, StepStatsCacheEntry>();
 
   function ensureOpen(): SqliteDb | null {
@@ -93,9 +100,11 @@ export function createTelemetryStore({
     if (backfillTimer) { clearTimeout(backfillTimer); backfillTimer = null; }
     backfillTimer = setTimeout(() => {
       backfillTimer = null;
-      const res = syncAll(ctx, { maxFilesPerScan: 32, offset });
-      if (res.remaining > 0) scheduleBackfill(offset + 32);
-    }, 60);
+      const res = syncAll(ctx, { maxFilesPerScan: 6, offset });
+      if (res.inserted > 0) writeEpoch++;
+      if (res.remaining > 0) scheduleBackfill(offset + 6);
+      else maybeTrimHeap(18, 30_000);
+    }, 300);
     backfillTimer.unref?.();
   }
 
@@ -112,19 +121,24 @@ export function createTelemetryStore({
 
   async function start(): Promise<void> {
     ensureOpen();
-    const first = syncAll(ctx, { maxFilesPerScan: 28, offset: 0 });
-    if (first.remaining > 0) scheduleBackfill(28);
+    const first = syncAll(ctx, { maxFilesPerScan: 8, offset: 0 });
+    if (first.inserted > 0) writeEpoch++;
+    if (first.remaining > 0) scheduleBackfill(8);
     stopTimer();
     syncTimer = setInterval(() => {
-      syncAll(ctx, { maxFilesPerScan: 30, offset: 0 });
+      const res = syncAll(ctx, { maxFilesPerScan: 12, offset: 0 });
+      if (res.inserted > 0) writeEpoch++;
+      maybeTrimHeap();
     }, 30_000);
     syncTimer.unref?.();
   }
 
   async function dispose(): Promise<void> {
     stopTimer();
+    stepStatsCache.clear();
+    lightCache = null;
     if (db) {
-      try { db.exec('PRAGMA shrink_memory;'); } catch {}
+      try { db.exec('PRAGMA wal_checkpoint(TRUNCATE); PRAGMA shrink_memory;'); } catch {}
       try { db.close(); } catch {}
       db = null;
     }
@@ -133,9 +147,27 @@ export function createTelemetryStore({
   return {
     start,
     dispose,
-    syncAll: opts => syncAll(ctx, opts),
-    syncSingleDbFile: (filePath, source, nowMs) => syncSingleDbFile(ctx, filePath, source, nowMs),
+    syncAll: opts => {
+      const res = syncAll(ctx, opts);
+      if (res.inserted > 0) writeEpoch++;
+      return res;
+    },
+    syncSingleDbFile: (filePath, source, nowMs) => {
+      const n = syncSingleDbFile(ctx, filePath, source, nowMs);
+      if (n > 0) writeEpoch++;
+      return n;
+    },
     getWaitingStep: conversationId => getWaitingStep(conversationsDir, conversationId),
+    getBatchLightSummaries: conversationIds => {
+      const key = conversationIds.join(',');
+      if (lightCache && lightCache.epoch === writeEpoch && lightCache.key === key) {
+        return lightCache.map;
+      }
+      const map = getBatchLightSummaries(ctx, conversationIds);
+      lightCache = { epoch: writeEpoch, key, map };
+      return map;
+    },
+    buildFallbackLightSummary: (conversationId, fallback) => buildFallbackLightSummary(ctx, conversationId, fallback),
     getSessionSummary: (conversationId, fallback, opts) => getSessionSummary(ctx, conversationId, fallback, opts),
     getDashboard: opts => getDashboard(ctx, opts),
     getQuotaDashboard: liveQuota => getQuotaDashboard(ctx, liveQuota),

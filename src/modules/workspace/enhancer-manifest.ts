@@ -28,6 +28,17 @@ export const CLIENT_SLICE_PARTS: Record<string, readonly string[]> = {
 };
 
 const compiledCache = new Map<string, string>();
+const hashOnlyCache = new Map<string, string>();
+let compiledEvictTimer: ReturnType<typeof setTimeout> | null = null;
+
+function scheduleCompiledEvict(): void {
+  if (compiledEvictTimer) clearTimeout(compiledEvictTimer);
+  compiledEvictTimer = setTimeout(() => {
+    compiledEvictTimer = null;
+    compiledCache.clear();
+  }, 90_000);
+  compiledEvictTimer.unref?.();
+}
 
 export function compactClientSource(src: string): string {
   const lines = String(src || '')
@@ -147,11 +158,14 @@ export function assembleClientGroup(relPaths: readonly string[], { wrapIife = tr
   const wrapped = wrapIife ? `(function () {\n${combined}\n})();` : combined;
   const result = compact ? compactClientSource(wrapped) : wrapped;
   compiledCache.set(cacheKey, result);
+  scheduleCompiledEvict();
   return result;
 }
 
 export function clearClientBundleCache(): void {
+  if (compiledEvictTimer) { clearTimeout(compiledEvictTimer); compiledEvictTimer = null; }
   compiledCache.clear();
+  hashOnlyCache.clear();
 }
 
 function readCustomCssIfEnabled(cfg: KeelConfig | undefined): string {
@@ -172,7 +186,8 @@ export function buildClientInjectionBundle({
   pluginVersion = '0.1.0',
   spotlightSnapshot = null,
   memorySnapshot = null,
-  quotaSnapshot = null
+  quotaSnapshot = null,
+  lazyCode = false
 }: {
   config: KeelConfig;
   sidecarBaseUrl: string;
@@ -182,52 +197,41 @@ export function buildClientInjectionBundle({
   spotlightSnapshot?: unknown;
   memorySnapshot?: MemorySnapshot | null;
   quotaSnapshot?: unknown;
+  lazyCode?: boolean;
 }) {
-  const shellSource = assembleClientGroup(CLIENT_SHELL_PARTS, { wrapIife: true, compact: true });
   const activeSlices: string[] = [];
-  const sliceSources: string[] = [];
+  if (config?.modules?.spotlight && config?.spotlight?.syncNativeSidebar !== false) activeSlices.push('spotlight');
+  if (config?.modules?.composerIndicators) activeSlices.push('composer');
+  if (config?.modules?.workspaceUx) activeSlices.push('ux');
+  if (config?.modules?.i18n && config?.language !== 'en-US') activeSlices.push('i18n');
 
-  if (config?.modules?.spotlight && config?.spotlight?.syncNativeSidebar !== false) {
-    activeSlices.push('spotlight');
-    sliceSources.push(assembleClientGroup(CLIENT_SLICE_PARTS.spotlight, { wrapIife: true, compact: true }));
-  }
-  if (config?.modules?.composerIndicators) {
-    activeSlices.push('composer');
-    sliceSources.push(assembleClientGroup(CLIENT_SLICE_PARTS.composer, { wrapIife: true, compact: true }));
-  }
-  if (config?.modules?.workspaceUx) {
-    activeSlices.push('ux');
-    sliceSources.push(assembleClientGroup(CLIENT_SLICE_PARTS.ux, { wrapIife: true, compact: true }));
-  }
-  if (config?.modules?.i18n && config?.language !== 'en-US') {
-    activeSlices.push('i18n');
-    sliceSources.push(assembleClientGroup(CLIENT_SLICE_PARTS.i18n, { wrapIife: true, compact: true }));
-  }
-
-  const dict = activeSlices.includes('i18n') ? loadMergedZhDict() : null;
   const customCss = readCustomCssIfEnabled(config);
+  const metaKey = `${pluginVersion}|${sidecarBaseUrl}|${authToken}|${activeSlices.join(',')}|${customCss}`;
 
-  const bootstrapConfig = {
-    version: pluginVersion,
-    baseUrl: sidecarBaseUrl,
-    pluginBaseUrl: pluginBaseUrl || sidecarBaseUrl,
-    token: authToken,
-    activeSlices,
-    config,
-    customCss,
-    i18nDict: dict
+  let shellSource = '';
+  let sliceSources: string[] = [];
+  const loadSources = (): void => {
+    if (shellSource) return;
+    shellSource = assembleClientGroup(CLIENT_SHELL_PARTS, { wrapIife: true, compact: true });
+    sliceSources = activeSlices.map(s => assembleClientGroup(CLIENT_SLICE_PARTS[s], { wrapIife: true, compact: true }));
   };
 
-  const hash = createHash('sha256')
-    .update(pluginVersion)
-    .update(String(sidecarBaseUrl || ''))
-    .update(String(authToken || ''))
-    .update(shellSource)
-    .update(sliceSources.join('\n'))
-    .update(JSON.stringify(activeSlices))
-    .update(customCss)
-    .digest('hex')
-    .slice(0, 16);
+  let hash = lazyCode ? (hashOnlyCache.get(metaKey) || '') : '';
+  if (!hash) {
+    loadSources();
+    hash = createHash('sha256')
+      .update(pluginVersion)
+      .update(String(sidecarBaseUrl || ''))
+      .update(String(authToken || ''))
+      .update(shellSource)
+      .update(sliceSources.join('\n'))
+      .update(JSON.stringify(activeSlices))
+      .update(customCss)
+      .digest('hex')
+      .slice(0, 16);
+    if (hashOnlyCache.size > 8) hashOnlyCache.clear();
+    hashOnlyCache.set(metaKey, hash);
+  }
 
   const statePatch = {
     config,
@@ -240,20 +244,32 @@ export function buildClientInjectionBundle({
     } : null
   };
 
-  const code = `(function(){
-const __BOOT__=${JSON.stringify({ ...bootstrapConfig, hash })};
-const __INITIAL_STATE__=${JSON.stringify(statePatch)};
-${shellSource}
-${sliceSources.join('\n')}
-window.__AGY_KEEL__?.boot?.(__BOOT__,__INITIAL_STATE__);
-})();`;
+  const buildCode = (): string => {
+    loadSources();
+    const dict = activeSlices.includes('i18n') ? loadMergedZhDict() : null;
+    const bootstrapConfig = {
+      version: pluginVersion,
+      baseUrl: sidecarBaseUrl,
+      pluginBaseUrl: pluginBaseUrl || sidecarBaseUrl,
+      token: authToken,
+      activeSlices,
+      config,
+      customCss,
+      i18nDict: dict,
+      hash
+    };
+    return `(function(){\nconst __BOOT__=${JSON.stringify(bootstrapConfig)};\nconst __INITIAL_STATE__=${JSON.stringify(statePatch)};\n${shellSource}\n${sliceSources.join('\n')}\nwindow.__AGY_KEEL__?.boot?.(__BOOT__,__INITIAL_STATE__);\n})();`;
+  };
+
+  const code = lazyCode ? '' : buildCode();
 
   return {
     hash,
     activeSlices,
-    shellBytes: Buffer.byteLength(shellSource, 'utf8'),
-    totalBytes: Buffer.byteLength(code, 'utf8'),
+    shellBytes: lazyCode ? 0 : Buffer.byteLength(shellSource, 'utf8'),
+    totalBytes: lazyCode ? 0 : Buffer.byteLength(code, 'utf8'),
     statePatch,
-    code
+    code,
+    getCode: buildCode
   };
 }

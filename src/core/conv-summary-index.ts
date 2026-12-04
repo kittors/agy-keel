@@ -28,7 +28,7 @@ function loadDatabaseSync(): DatabaseSyncCtor | null {
   return cachedCtor;
 }
 
-const INDEX_TTL_MS = 4000;
+const EMPTY_PATHS: string[] = [];
 const cacheByDir = new Map<string, { ts: number; sig: string; map: Map<string, ConversationSummaryRecord> }>();
 
 function decodeWorkspaceUri(uri = ''): string {
@@ -120,7 +120,7 @@ export function readConversationSummaryIndex(
           title: '',
           projectId: '',
           projectName: '',
-          workspacePaths: [],
+          workspacePaths: EMPTY_PATHS,
           parentId: pid,
           status: String(sr.status || '').trim(),
           updatedAtMs: parseSqlDateMs(String(sr.last_modified_time || ''))
@@ -198,9 +198,11 @@ export function readConversationSummaryIndex(
     if (cached?.map) return cached.map;
     return map;
   } finally {
+    try { db?.exec('PRAGMA shrink_memory;'); } catch {}
     try { db?.close(); } catch {}
   }
 
+  if (cacheByDir.size >= 2 && !cacheByDir.has(appDataDir)) cacheByDir.clear();
   cacheByDir.set(appDataDir, { ts: nowMs, sig, map });
   return map;
 }

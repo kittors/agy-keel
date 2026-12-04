@@ -14,7 +14,7 @@ import { DatabaseSync, fileStamp, toDayKey } from './sqlite.ts';
 import type { StepStatsCacheEntry } from './step-stats.ts';
 
 export type { ConversationStepStats, StepStatsCacheEntry } from './step-stats.ts';
-export { collectDescendantConvIds, readConversationStepStats } from './step-stats.ts';
+export { collectDescendantConvIds, readConversationStepStats, readConversationToolCallCount } from './step-stats.ts';
 
 export interface TelemetryRuntimeContext {
   ensureOpen(): SqliteDb | null;
@@ -69,16 +69,60 @@ export function syncSingleDbFile(
       if (maxIdx < lastIdx) lastIdx = -1;
     }
 
-    const stepTimeMap = new Map<number, number>();
-    try {
-      const stStmt = srcDb.prepare('SELECT idx, metadata FROM steps ORDER BY idx');
-      for (const sRow of stStmt.iterate()) {
-        const tm = decodeStepTimings(sRow.metadata as Uint8Array | null);
-        if (!tm) continue;
-        const best = tm.createdMs || tm.startedMs || tm.completedMs || tm.finishedMs || tm.viewableMs;
-        if (best && best > 1e12) stepTimeMap.set(Number(sRow.idx), best);
+    const decodedList: Array<{ rowIdx: number; g: DecodedGenerationRow; tsMs: number | null }> = [];
+    const neededStepIds = new Set<number>();
+    const srcStmt = srcDb.prepare('SELECT idx, data FROM gen_metadata WHERE idx > ? ORDER BY idx');
+    for (const row of srcStmt.iterate(lastIdx)) {
+      const rowIdx = Number(row.idx);
+      if (Number.isFinite(rowIdx) && rowIdx > lastIdx) lastIdx = rowIdx;
+      let g: DecodedGenerationRow;
+      try {
+        g = decodeGenerationRow(row.data as Uint8Array);
+      } catch {
+        continue;
       }
-    } catch {}
+      if (!g.createdMs && Array.isArray(g.stepIndices) && g.stepIndices.length) {
+        for (const si of g.stepIndices) {
+          if (Number.isInteger(si)) neededStepIds.add(si);
+        }
+      }
+      decodedList.push({ rowIdx, g, tsMs: g.createdMs });
+    }
+
+    if (decodedList.length === 0) {
+      store.prepare(`
+        INSERT OR REPLACE INTO file_cursors (file_path, source, conversation_id, stamp, last_idx, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `).run(filePath, source, convId, stamp, lastIdx, nowMs);
+      return 0;
+    }
+
+    if (neededStepIds.size > 0) {
+      const stepTimeMap = new Map<number, number>();
+      const idList = [...neededStepIds];
+      try {
+        for (let off = 0; off < idList.length; off += 180) {
+          const batch = idList.slice(off, off + 180);
+          const ph = batch.map(() => '?').join(',');
+          const stStmt = srcDb.prepare(`SELECT idx, metadata FROM steps WHERE idx IN (${ph})`);
+          for (const sRow of stStmt.iterate(...batch)) {
+            const tm = decodeStepTimings(sRow.metadata as Uint8Array | null);
+            if (!tm) continue;
+            const best = tm.createdMs || tm.startedMs || tm.completedMs || tm.finishedMs || tm.viewableMs;
+            if (best && best > 1e12) stepTimeMap.set(Number(sRow.idx), best);
+          }
+        }
+      } catch {}
+      if (stepTimeMap.size > 0) {
+        for (const item of decodedList) {
+          if (item.tsMs || !Array.isArray(item.g.stepIndices)) continue;
+          for (const si of item.g.stepIndices) {
+            const stMs = stepTimeMap.get(si);
+            if (stMs) { item.tsMs = stMs; break; }
+          }
+        }
+      }
+    }
 
     const prevRow = store.prepare(
       'SELECT ts_ms, cache_read_tokens FROM requests WHERE conversation_id = ? ORDER BY idx DESC LIMIT 1'
@@ -94,27 +138,6 @@ export function syncSingleDbFile(
 
     const activeRates = ctx.refreshRatesIfNeeded(nowMs);
     const { timeline: acctTimeline } = ctx.refreshAccountDirIfNeeded(nowMs);
-
-    const decodedList: Array<{ rowIdx: number; g: DecodedGenerationRow; tsMs: number | null }> = [];
-    const srcStmt = srcDb.prepare('SELECT idx, data FROM gen_metadata WHERE idx > ? ORDER BY idx');
-    for (const row of srcStmt.iterate(lastIdx)) {
-      const rowIdx = Number(row.idx);
-      if (Number.isFinite(rowIdx) && rowIdx > lastIdx) lastIdx = rowIdx;
-      let g: DecodedGenerationRow;
-      try {
-        g = decodeGenerationRow(row.data as Uint8Array);
-      } catch {
-        continue;
-      }
-      let resolvedTs = g.createdMs;
-      if (!resolvedTs && Array.isArray(g.stepIndices) && g.stepIndices.length) {
-        for (const si of g.stepIndices) {
-          const stMs = stepTimeMap.get(si);
-          if (stMs) { resolvedTs = stMs; break; }
-        }
-      }
-      decodedList.push({ rowIdx, g, tsMs: resolvedTs });
-    }
 
     if (decodedList.length > 0) {
       const knownAnchors: Array<{ i: number; ts: number }> = [];
@@ -262,6 +285,9 @@ export function syncAll(
   for (const c of slice) {
     scanned++;
     inserted += syncSingleDbFile(ctx, c.full, c.source, nowMs);
+  }
+  if (inserted > 0) {
+    try { store.exec('PRAGMA wal_checkpoint(PASSIVE);'); } catch {}
   }
   try { store.exec('PRAGMA shrink_memory;'); } catch {}
   ctx.setLastSyncMs(nowMs);

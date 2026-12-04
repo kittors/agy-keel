@@ -150,14 +150,25 @@ test('zero-copy protobuf decoder and incremental SQLite telemetry store aggregat
     assert.equal(sync2.inserted, 0);
 
     const dash = store.getDashboard({ range: '7d', nowMs: now }) as {
-      totals: { requests: number; cacheDrops: number };
+      totals: { requests: number; cacheDrops: number; ttftP50Ms: number | null; ttftP90Ms: number | null };
       byModel: unknown[];
       heatmap: unknown[];
     };
     assert.equal(dash.totals.requests, 3);
     assert.equal(dash.totals.cacheDrops, 1);
+    assert.equal(dash.totals.ttftP50Ms, 420);
+    assert.equal(dash.totals.ttftP90Ms, 900);
     assert.equal(dash.byModel.length, 1);
     assert.ok(dash.heatmap.length >= 1);
+
+    const lightMap = store.getBatchLightSummaries(['conv-abc-123', 'conv-old-999', 'missing-id']);
+    assert.equal(lightMap.size, 2);
+    assert.equal(lightMap.get('conv-abc-123')?.source, 'sqlite');
+    assert.equal(lightMap.get('conv-abc-123')?.requestCount, 2);
+    assert.equal(lightMap.get('conv-abc-123')?.modelName, 'Gemini 4 Carbon (High)');
+    assert.equal(lightMap.get('conv-old-999')?.requestCount, 1);
+    // Repeated query with no DB writes reuses cached map instance (zero extra SQL)
+    assert.equal(store.getBatchLightSummaries(['conv-abc-123', 'conv-old-999', 'missing-id']), lightMap);
 
     const dropReqs = store.queryRequests({ onlyCacheDrop: true });
     assert.equal(dropReqs.total, 1);

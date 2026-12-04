@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import type { DecodedContextWindow } from './decoder.ts';
 import { estimateUsageCostUsd, getModelContextWindow } from './decoder.ts';
 import type { TelemetryRuntimeContext } from './sync.ts';
-import { collectDescendantConvIds, readConversationStepStats, syncSingleDbFile } from './sync.ts';
+import { collectDescendantConvIds, readConversationStepStats, readConversationToolCallCount, syncSingleDbFile } from './sync.ts';
 
 export interface SessionFallbackUsage {
   model?: string;
@@ -200,12 +200,9 @@ export function getSessionSummary(
           `).get(...descIds);
 
           let subToolCalls = 0;
-          for (const subId of descIds.slice(0, 48)) {
+          for (const subId of descIds.slice(0, 24)) {
             const subDb = join(ctx.conversationsDir, `${subId}.db`);
-            if (existsSync(subDb)) {
-              const st = readConversationStepStats(ctx, subDb, nowMs);
-              if (st) subToolCalls += st.toolCallCount || 0;
-            }
+            if (existsSync(subDb)) subToolCalls += readConversationToolCallCount(subDb);
           }
           const subIn = Number(subAgg?.inputTokens || 0) + Number(subAgg?.cacheReadTokens || 0);
           const subTotalTokens = subIn + Number(subAgg?.outputTokens || 0);

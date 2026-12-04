@@ -28,20 +28,14 @@ interface OfficialConversation {
   parentId?: string;
   parentConversationId?: string;
   state?: { runState?: string; updateTime?: string; summary?: string };
-  metadata?: {
-    createTime?: string;
-    projectId?: string;
-    workspaceId?: string;
-    workspaceName?: string;
-    parentId?: string;
-    parentConversationId?: string;
-    isSubagent?: boolean;
-  };
+  metadata?: { createTime?: string; projectId?: string; workspaceId?: string; workspaceName?: string; parentId?: string; parentConversationId?: string; isSubagent?: boolean };
   annotations?: { title?: string; projectName?: string };
 }
 
 export interface TrackerTelemetryBridge {
   getWaitingStep?(id: string): { startedAtMs?: number | null } | null;
+  getBatchLightSummaries?(ids: readonly string[]): Map<string, { modelName?: string }>;
+  buildFallbackLightSummary?(id: string, fallback?: Record<string, unknown> | null): { modelName?: string } | null;
   getSessionSummary?(id: string, fallback?: Record<string, unknown> | null): { modelName?: string } | null;
 }
 
@@ -116,12 +110,14 @@ export function createSessionTracker({
     try { st = statSync(filePath); } catch { return null; }
 
     let entry = transcriptCache.get(id);
-    const isColdLarge = st.size > 512 * 1024 && (nowMs - st.mtimeMs) > 30 * 60_000;
     if (!entry || st.size < entry.byteOffset) {
       const state = createTranscriptState();
-      if (isColdLarge) {
-        const startOffset = Math.max(0, st.size - 128 * 1024);
-        feedFileRange(state, filePath, startOffset, st.size - startOffset, { fallbackMs: st.mtimeMs, lang });
+      if (st.size > 384 * 1024) {
+        feedFileRange(state, filePath, 0, Math.min(8 * 1024, st.size), { fallbackMs: st.mtimeMs, lang });
+        state.remainder = '';
+        const tailLen = Math.min(256 * 1024, st.size);
+        const tailStart = Math.max(0, st.size - tailLen);
+        feedFileRange(state, filePath, tailStart, st.size - tailStart, { fallbackMs: st.mtimeMs, lang });
       } else {
         feedFileRange(state, filePath, 0, st.size, { fallbackMs: st.mtimeMs, lang });
       }
@@ -134,7 +130,8 @@ export function createSessionTracker({
 
     transcriptCache.delete(id);
     transcriptCache.set(id, entry);
-    while (transcriptCache.size > maxSessions + 16) {
+    const maxCache = Math.min(28, maxSessions);
+    while (transcriptCache.size > maxCache) {
       const oldest = transcriptCache.keys().next().value;
       if (oldest !== undefined) transcriptCache.delete(oldest);
     }
@@ -203,13 +200,8 @@ export function createSessionTracker({
       for (const sid of cached.state.knownSubagentIds) knownSubagentIds.add(sid);
     }
     const isSubagent = (id: string, apiConv: OfficialConversation | null): boolean => Boolean(
-      knownSubagentIds.has(id)
-      || summaryIndex.get(id)?.parentId
-      || apiConv?.parentId
-      || apiConv?.parentConversationId
-      || apiConv?.metadata?.parentId
-      || apiConv?.metadata?.parentConversationId
-      || apiConv?.metadata?.isSubagent
+      knownSubagentIds.has(id) || summaryIndex.get(id)?.parentId || apiConv?.parentId || apiConv?.parentConversationId
+      || apiConv?.metadata?.parentId || apiConv?.metadata?.parentConversationId || apiConv?.metadata?.isSubagent
     );
 
     const hasSummaryDb = summaryIndex.size > 0;
@@ -221,6 +213,9 @@ export function createSessionTracker({
     const idSet = apiResult.available
       ? new Set([...apiMap.keys(), ...completedRecords.keys(), ...prevActiveSessions.keys(), ...priorityTelemetryIds])
       : new Set([...fallbackBrainIds, ...completedRecords.keys(), ...priorityTelemetryIds]);
+
+    const candidateIds = [...idSet].filter(id => !isSubagent(id, apiMap.get(id) || null));
+    const batchTelem = telemetryStore?.getBatchLightSummaries?.(candidateIds) || null;
 
     const sessions: Array<{ id: string; [key: string]: unknown }> = [];
     for (const id of idSet) {
@@ -318,7 +313,9 @@ export function createSessionTracker({
         ? (lang === 'en-US' ? 'Waiting for confirmation' : '等待操作确认')
         : (parsed?.stage || '');
 
-      const telem = telemetryStore?.getSessionSummary?.(id, parsed?.fallbackTokens) || null;
+      const telem = batchTelem
+        ? (batchTelem.get(id) || telemetryStore?.buildFallbackLightSummary?.(id, parsed?.fallbackTokens) || null)
+        : (telemetryStore?.getSessionSummary?.(id, parsed?.fallbackTokens) || null);
       sessions.push({
         id,
         title,

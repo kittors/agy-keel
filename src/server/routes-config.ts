@@ -9,8 +9,6 @@ import {
   removeDirectCdpLauncher
 } from '../core/launcher.ts';
 import { PASTE_ATTACHMENT_DIR } from '../core/paths.ts';
-import { renderAuxPanelHtml } from '../ui/aux-panel/index.ts';
-import { renderSettingsViewHtml } from '../ui/settings/index.ts';
 import { readJsonBody, readRawBody, sendHtml, sendJson } from './http-utils.ts';
 import type { RouteContext } from './types.ts';
 
@@ -20,16 +18,19 @@ export async function handleConfigAndSystemRoutes(ctx: RouteContext): Promise<bo
 
   if (method === 'GET' && url.pathname === '/') {
     if (url.searchParams.get('view') === 'settings') {
+      const { renderSettingsViewHtml } = await import('../ui/settings/index.ts');
       sendHtml(res, renderSettingsViewHtml({ authToken, version, embedded: true }));
       return true;
     }
     const tab = url.searchParams.get('tab') || 'usage';
+    const { renderAuxPanelHtml } = await import('../ui/aux-panel/index.ts');
     sendHtml(res, renderAuxPanelHtml({ authToken, version, initialTab: tab }));
     return true;
   }
 
   if (method === 'GET' && url.pathname === '/settings') {
     const embedded = url.searchParams.get('embedded') === '1';
+    const { renderSettingsViewHtml } = await import('../ui/settings/index.ts');
     sendHtml(res, renderSettingsViewHtml({ authToken, version, embedded }));
     return true;
   }

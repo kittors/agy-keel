@@ -1,6 +1,6 @@
 import { closeSync, openSync, readSync } from 'node:fs';
 
-const CHUNK_READ_SIZE = 64 * 1024;
+const CHUNK_READ_SIZE = 32 * 1024;
 const SHARED_READ_BUF = Buffer.allocUnsafe(CHUNK_READ_SIZE);
 
 const VALID_BG_TASK_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_/-]{1,127}$/;
@@ -298,7 +298,7 @@ function applyStep(state: TranscriptState, step: RawStep, { fallbackMs, lang }: 
 
     const calls = Array.isArray(step.tool_calls) ? step.tool_calls : [];
     const preview = cleanAssistantText(step.content);
-    if (preview) turn.assistantPreview = preview.slice(0, 200);
+    if (preview) turn.assistantPreview = preview.slice(0, 120);
 
     if (calls.length > 0) {
       state.sawPlannerToolCall = true;

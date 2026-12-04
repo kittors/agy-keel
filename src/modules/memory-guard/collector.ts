@@ -169,7 +169,7 @@ export async function collectSystemSnapshot({
     if (gm) { lsHasGomemlimit = true; lsGomemlimitVal = gm[1]; }
   }
 
-  const rpcRpm = countRecentListConvRpmFromTail(readTailUtf8(lsLogPath, 262144));
+  const rpcRpm = countRecentListConvRpmFromTail(readTailUtf8(lsLogPath, 65536));
   const activeConvs = listActiveConversations(brainDir, 900);
   const hooksHealth = typeof inspectHooksHealth === 'function' ? inspectHooksHealth() : { ok: true, issue: '', issues: [] };
   const launcherGuard = typeof inspectLauncherGuard === 'function' ? inspectLauncherGuard() : { present: false, status: 'unknown' };
@@ -300,6 +300,9 @@ export async function collectSystemSnapshot({
     launcher_guard: launcherGuard
   };
 
+  const relevantPids = new Set<number>([...knownPids, ...candidatePidSet, ...(sessionTasks.project_service_pids || [])]);
+  for (const it of sessionTasks.items) relevantPids.add(it.pid);
+  const retainedProcs = procs.filter(p => relevantPids.has(p.pid) || (lsProc && p.ppid === lsProc.pid) || (agMain && p.ppid === agMain.pid));
   const health = evaluateHealth(baseSnap, memCfg, selfMemWarnMb);
-  return { ...baseSnap, ...health, _rawProcs: procs, _projectServicePids: sessionTasks.project_service_pids || [] };
+  return { ...baseSnap, ...health, _rawProcs: retainedProcs, _projectServicePids: sessionTasks.project_service_pids || [] };
 }

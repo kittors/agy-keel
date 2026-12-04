@@ -41,8 +41,8 @@ if (pkg.version !== plugin.version) {
 if (pkg.version !== sidecar.env?.AGY_KEEL_VERSION) {
   errors.push(`Version mismatch: package.json (${pkg.version}) !== sidecar.json (${sidecar.env?.AGY_KEEL_VERSION})`);
 }
-if (!Array.isArray(sidecar.args) || sidecar.args[0] !== 'main.ts') {
-  errors.push(`sidecars/keel/sidecar.json args[0] must be "main.ts", got ${JSON.stringify(sidecar.args)}`);
+if (!Array.isArray(sidecar.args) || sidecar.args[sidecar.args.length - 1] !== 'main.ts') {
+  errors.push(`sidecars/keel/sidecar.json args must end with "main.ts", got ${JSON.stringify(sidecar.args)}`);
 }
 
 // 2. 全仓 100% 纯 TypeScript 红线（0 手写 JS/MJS + 每个 .ts <= 400 行 + 无本地硬编码路径）

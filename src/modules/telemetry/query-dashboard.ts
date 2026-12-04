@@ -6,7 +6,6 @@ import {
   fmtBucketRange,
   fmtShortAxis,
   fmtSlashDate,
-  percentile,
   resolveTimeBounds
 } from './sqlite.ts';
 import type { TelemetryRuntimeContext } from './sync.ts';
@@ -139,9 +138,21 @@ export function getDashboard(
     WHERE ${tf.sql}${acctFilter.sql}
   `).get(...tf.params, ...acctFilter.params) || {};
 
-  const ttftRows = store.prepare(
-    `SELECT ttft_ms FROM requests WHERE ${tf.sql}${acctFilter.sql} AND ttft_ms IS NOT NULL ORDER BY ttft_ms ASC`
-  ).all(...tf.params, ...acctFilter.params).map(r => Number(r.ttft_ms)).filter(Number.isFinite);
+  const ttftCntRow = store.prepare(
+    `SELECT COUNT(*) AS n FROM requests WHERE ${tf.sql}${acctFilter.sql} AND ttft_ms IS NOT NULL`
+  ).get(...tf.params, ...acctFilter.params);
+  const ttftTotal = Number(ttftCntRow?.n || 0);
+  const queryTtftAt = (p: number): number | null => {
+    if (ttftTotal <= 0) return null;
+    const offset = Math.min(ttftTotal - 1, Math.max(0, Math.floor(ttftTotal * p)));
+    const row = store.prepare(
+      `SELECT ttft_ms FROM requests WHERE ${tf.sql}${acctFilter.sql} AND ttft_ms IS NOT NULL ORDER BY ttft_ms ASC LIMIT 1 OFFSET ?`
+    ).get(...tf.params, ...acctFilter.params, offset);
+    const val = Number(row?.ttft_ms);
+    return Number.isFinite(val) ? val : null;
+  };
+  const ttftP50Ms = queryTtftAt(0.5);
+  const ttftP90Ms = queryTtftAt(0.9);
 
   const byModel = store.prepare(`
     SELECT
@@ -352,8 +363,8 @@ export function getDashboard(
       costUsd: totalCost,
       avgCostUsd: reqCount > 0 ? Number((totalCost / reqCount).toFixed(4)) : 0,
       avgTps: Number(totals.timedMs) > 0 ? Number(((Number(totals.timedOut) * 1000) / Number(totals.timedMs)).toFixed(1)) : null,
-      ttftP50Ms: percentile(ttftRows, 0.5),
-      ttftP90Ms: percentile(ttftRows, 0.9),
+      ttftP50Ms,
+      ttftP90Ms,
       cacheDrops: Number(totals.cacheDrops) || 0
     },
     sparkline: sparkline.map(s => ({ requests: s.requests, tokens: s.tokens, costUsd: Number(s.costUsd.toFixed(4)) })),

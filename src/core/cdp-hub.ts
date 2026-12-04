@@ -29,6 +29,7 @@ function toMb(bytes: unknown): number {
 export interface BundlePayload {
   hash?: string;
   code?: string;
+  getCode?: () => string;
   statePatch?: Record<string, unknown> | null;
 }
 
@@ -105,6 +106,7 @@ export function createSharedCdpHub({ portFile = resolveDevToolsPortFile() } = {}
   let lastSyncAtMs = 0;
   let lastInjectedHash = '';
   let lastTargetCount = 0;
+  const lastPatchByTarget = new Map<string, string>();
   let syncTimer: ReturnType<typeof setInterval> | null = null;
   let bundleProvider: BundleProvider | null = null;
   let cachedQuota: (LiveQuotaInput & { source?: string; port?: number | null; reason?: string; forceRefreshed?: boolean }) | null = null;
@@ -208,7 +210,17 @@ export function createSharedCdpHub({ portFile = resolveDevToolsPortFile() } = {}
     if (hubTargets.length === 0) return { synced: 0, available: true, port };
 
     const bundle = await bundleProvider();
-    if (!bundle?.code) return { synced: 0, available: true, port };
+    if (!bundle || (!bundle.code && typeof bundle.getCode !== 'function')) return { synced: 0, available: true, port };
+
+    const activeIds = new Set(hubTargets.map(t => t.id));
+    for (const tid of lastPatchByTarget.keys()) if (!activeIds.has(tid)) lastPatchByTarget.delete(tid);
+    const patchJson = bundle.statePatch ? JSON.stringify(bundle.statePatch) : '';
+    let lazyCode: string | null = null;
+    const resolveCode = (): string => {
+      if (lazyCode !== null) return lazyCode;
+      lazyCode = bundle.code || bundle.getCode?.() || '';
+      return lazyCode;
+    };
 
     let synced = 0;
     for (const target of hubTargets) {
@@ -220,15 +232,19 @@ export function createSharedCdpHub({ portFile = resolveDevToolsPortFile() } = {}
             returnByValue: true
           });
           if (!force && check?.result?.value === true) {
-            if (bundle.statePatch) {
+            if (patchJson && lastPatchByTarget.get(target.id) !== patchJson) {
               await send('Runtime.evaluate', {
-                expression: `window.__AGY_KEEL__?.applyState?.(${JSON.stringify(bundle.statePatch)})`,
+                expression: `window.__AGY_KEEL__?.applyState?.(${patchJson})`,
                 returnByValue: true
               });
+              lastPatchByTarget.set(target.id, patchJson);
             }
             return;
           }
-          await send('Runtime.evaluate', { expression: bundle.code, awaitPromise: false, returnByValue: true });
+          const code = resolveCode();
+          if (!code) return;
+          await send('Runtime.evaluate', { expression: code, awaitPromise: false, returnByValue: true });
+          if (patchJson) lastPatchByTarget.set(target.id, patchJson);
           synced++;
         }, 4000);
       } catch {}

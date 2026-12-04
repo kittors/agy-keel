@@ -52,8 +52,10 @@ export function openTelemetryDb(usageDbPath: string): SqliteDb | null {
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA synchronous = NORMAL;
-    PRAGMA cache_size = -1024;
-    PRAGMA temp_store = MEMORY;
+    PRAGMA cache_size = -512;
+    PRAGMA mmap_size = 0;
+    PRAGMA temp_store = DEFAULT;
+    PRAGMA wal_autocheckpoint = 200;
     CREATE TABLE IF NOT EXISTS file_cursors (
       file_path TEXT PRIMARY KEY,
       source TEXT NOT NULL,

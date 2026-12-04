@@ -31,6 +31,8 @@ export function readConversationStepStats(
   const stamp = fileStamp(filePath);
   const cached = ctx.stepStatsCache.get(filePath);
   if (cached && (cached.stamp === stamp || nowMs - cached.ts < 5000)) {
+    ctx.stepStatsCache.delete(filePath);
+    ctx.stepStatsCache.set(filePath, cached);
     return cached.stats;
   }
   let srcDb: SqliteDb | null = null;
@@ -66,7 +68,7 @@ export function readConversationStepStats(
     } catch {}
     let contextWindow: DecodedContextWindow | null = null;
     try {
-      const latestRows = srcDb.prepare('SELECT data FROM gen_metadata ORDER BY idx DESC LIMIT 6').all();
+      const latestRows = srcDb.prepare('SELECT data FROM gen_metadata ORDER BY idx DESC LIMIT 3').all();
       for (const lr of latestRows) {
         const cw = decodeContextWindowFromGenRow(lr.data as Uint8Array | null, fallbackWindow);
         if (cw && cw.usedTokens > 0) {
@@ -83,8 +85,9 @@ export function readConversationStepStats(
       modelStepDurationMs,
       contextWindow
     };
+    ctx.stepStatsCache.delete(filePath);
     ctx.stepStatsCache.set(filePath, { stamp, ts: nowMs, stats });
-    if (ctx.stepStatsCache.size > 48) {
+    while (ctx.stepStatsCache.size > 24) {
       const firstKey = ctx.stepStatsCache.keys().next().value;
       if (firstKey !== undefined) ctx.stepStatsCache.delete(firstKey);
     }
@@ -92,6 +95,23 @@ export function readConversationStepStats(
   } catch {
     return cached?.stats || null;
   } finally {
+    try { srcDb?.exec('PRAGMA shrink_memory;'); } catch {}
+    try { srcDb?.close(); } catch {}
+  }
+}
+
+export function readConversationToolCallCount(filePath: string): number {
+  if (!DatabaseSync || !filePath || !existsSync(filePath)) return 0;
+  let srcDb: SqliteDb | null = null;
+  try {
+    srcDb = new DatabaseSync(filePath, { readOnly: true });
+    srcDb.exec('PRAGMA query_only=ON; PRAGMA busy_timeout=100; PRAGMA cache_size=-64; PRAGMA mmap_size=0;');
+    const row = srcDb.prepare('SELECT COUNT(*) AS n FROM steps WHERE step_type = 132').get();
+    return Number(row?.n) || 0;
+  } catch {
+    return 0;
+  } finally {
+    try { srcDb?.exec('PRAGMA shrink_memory;'); } catch {}
     try { srcDb?.close(); } catch {}
   }
 }
