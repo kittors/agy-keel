@@ -156,7 +156,7 @@ export function createCdpBootstrap({
     }
   }
 
-  async function evaluateAndMaybeRelaunch(): Promise<{ triggered: boolean; reason: string }> {
+  async function evaluateAndMaybeRelaunch(prefetchedHost?: HostProcessInfo | null): Promise<{ triggered: boolean; reason: string }> {
     if (relaunchTriggered) return { triggered: false, reason: 'relaunching' };
     const pages = await cdpHub.listPages().catch(() => ({ available: false, port: null, targets: [] }));
     if (pages.available) {
@@ -164,7 +164,7 @@ export function createCdpBootstrap({
       return { triggered: false, reason: 'cdp_ready' };
     }
     const cfg = configStore.get();
-    const hostProc = await detectHost();
+    const hostProc = prefetchedHost !== undefined ? prefetchedHost : await detectHost();
     const activeRunningCount = Math.max(0, Number(getActiveRunningCount()) || 0);
     const nowMs = Date.now();
     const decision = evaluateAutoRelaunch({
@@ -191,7 +191,12 @@ export function createCdpBootstrap({
       lastResult: 'relaunching',
       lastCheckedAtMs: nowMs
     });
-    const launched = spawnRelaunch({ hostProc, gomemlimit: cfg.memory.gomemlimit, gogc: cfg.memory.gogc });
+    const launched = spawnRelaunch({
+      hostProc,
+      gomemlimit: cfg.memory.gomemlimit,
+      gogc: cfg.memory.gogc,
+      initialDelaySec: 0.15
+    });
     if (!launched.ok) {
       relaunchTriggered = false;
       lastDecisionReason = 'relaunch_failed';
@@ -201,7 +206,7 @@ export function createCdpBootstrap({
     return { triggered: true, reason: 'relaunching' };
   }
 
-  function scheduleStartupCheck(): void {
+  function scheduleStartupCheck(fastDelayMs = 900, retryDelayMs = 2200): void {
     stop();
     const t1 = setTimeout(() => {
       void (async () => {
@@ -210,11 +215,17 @@ export function createCdpBootstrap({
           markCdpReady();
           return;
         }
-        const t2 = setTimeout(() => { void evaluateAndMaybeRelaunch(); }, 2500);
+        // 主进程启动参数本身未带 --remote-debugging-port 时不可能凭空出现端口，直接极速触发
+        const hostProc = await detectHost();
+        if (hostProc && !hostProc.hasRemoteDebugArg) {
+          await evaluateAndMaybeRelaunch(hostProc);
+          return;
+        }
+        const t2 = setTimeout(() => { void evaluateAndMaybeRelaunch(); }, retryDelayMs);
         t2.unref?.();
         startupTimers.push(t2);
       })();
-    }, 3500);
+    }, fastDelayMs);
     t1.unref?.();
     startupTimers.push(t1);
   }

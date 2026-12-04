@@ -161,12 +161,14 @@ export function spawnDetachedHostRelaunch(opts: {
   gomemlimit: string;
   gogc: string;
   platform?: NodeJS.Platform;
+  initialDelaySec?: number;
 }): { ok: boolean; error?: string } {
-  const { hostProc, gomemlimit, gogc, platform = process.platform } = opts;
+  const { hostProc, gomemlimit, gogc, platform = process.platform, initialDelaySec = 0.35 } = opts;
   if (!Number.isInteger(hostProc.pid) || hostProc.pid <= 1) {
     return { ok: false, error: '无效的宿主进程 PID' };
   }
   const cleanEnv = buildCleanHostEnv(process.env, { gomemlimit, gogc, platform });
+  const delayArg = String(Math.max(0.05, Math.min(2, Number(initialDelaySec) || 0.35)));
   const logFile = join(KEEL_DATA_DIR, 'relaunch.log');
   if (platform === 'darwin') {
     const appPath = hostProc.appPath && hostProc.appPath.endsWith('.app') && existsSync(hostProc.appPath)
@@ -174,16 +176,16 @@ export function spawnDetachedHostRelaunch(opts: {
       : '/Applications/Antigravity.app';
     if (!existsSync(appPath)) return { ok: false, error: `未找到应用：${appPath}` };
     const script = [
-      'pid="$1"; app="$2"; mem="$3"; gc="$4"; log="$5"',
+      'pid="$1"; app="$2"; mem="$3"; gc="$4"; log="$5"; delay="$6"',
       'unset ELECTRON_RUN_AS_NODE NODE_OPTIONS NODE_PATH NODE_USE_ENV_PROXY',
       'exec > "$log" 2>&1',
-      'echo "[relaunch] start pid=$pid app=$app"',
-      '/bin/sleep 0.35',
+      'echo "[relaunch] start pid=$pid app=$app delay=$delay"',
+      '/bin/sleep "$delay"',
       '/bin/kill -TERM "$pid" 2>/dev/null || true',
       'i=0',
-      'while [ "$i" -lt 40 ]; do',
+      'while [ "$i" -lt 50 ]; do',
       '  /bin/kill -0 "$pid" 2>/dev/null || break',
-      '  /bin/sleep 0.2',
+      '  /bin/sleep 0.15',
       '  i=$((i + 1))',
       'done',
       'if /bin/kill -0 "$pid" 2>/dev/null; then',
@@ -197,14 +199,14 @@ export function spawnDetachedHostRelaunch(opts: {
       '  done',
       'fi',
       'if /bin/kill -0 "$pid" 2>/dev/null; then echo "[relaunch] old pid still alive, abort"; exit 1; fi',
-      '/bin/sleep 0.6',
+      '/bin/sleep 0.45',
       'echo "[relaunch] launching with --remote-debugging-port=0"',
       '/usr/bin/open -n -a "$app" --env "GOMEMLIMIT=$mem" --env "GOGC=$gc" --args --remote-debugging-port=0',
       'rc=$?',
       'echo "[relaunch] open exited rc=$rc"',
       'exit $rc'
     ].join('\n');
-    const child = spawn('/bin/sh', ['-c', script, 'keel-relaunch', String(hostProc.pid), appPath, gomemlimit, gogc, logFile], {
+    const child = spawn('/bin/sh', ['-c', script, 'keel-relaunch', String(hostProc.pid), appPath, gomemlimit, gogc, logFile, delayArg], {
       detached: true,
       stdio: 'ignore',
       env: cleanEnv

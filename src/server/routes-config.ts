@@ -1,6 +1,11 @@
 import { execFile } from 'node:child_process';
 import { exportConfigBundle, parseImportedConfigBundle } from '../core/config.ts';
 import {
+  inspectDockLauncherStatus,
+  restoreDockToOriginal,
+  switchDockToKeelLauncher
+} from '../core/dock-launcher.ts';
+import {
   createDirectCdpLauncher,
   inspectDirectCdpLauncher,
   removeDirectCdpLauncher
@@ -100,16 +105,27 @@ export async function handleConfigAndSystemRoutes(ctx: RouteContext): Promise<bo
   }
 
   if (method === 'GET' && url.pathname === '/api/launcher') {
-    sendJson(res, 200, inspectDirectCdpLauncher());
+    const dock = await inspectDockLauncherStatus();
+    sendJson(res, 200, { ...inspectDirectCdpLauncher(), dock });
     return true;
   }
 
   if (method === 'POST' && url.pathname === '/api/launcher') {
     const body = await readJsonBody(req);
     const cfg = configStore.get();
-    if (body.action === 'remove') removeDirectCdpLauncher();
-    else createDirectCdpLauncher({ gomemlimit: cfg.memory.gomemlimit, gogc: cfg.memory.gogc });
-    sendJson(res, 200, { ok: true, launcher: inspectDirectCdpLauncher() });
+    let opRes: { ok: boolean; error?: string } = { ok: true };
+    if (body.action === 'dock-enable') {
+      opRes = await switchDockToKeelLauncher({ gomemlimit: cfg.memory.gomemlimit, gogc: cfg.memory.gogc });
+    } else if (body.action === 'dock-restore') {
+      opRes = await restoreDockToOriginal();
+    } else if (body.action === 'remove') {
+      await restoreDockToOriginal().catch(() => {});
+      removeDirectCdpLauncher();
+    } else {
+      createDirectCdpLauncher({ gomemlimit: cfg.memory.gomemlimit, gogc: cfg.memory.gogc });
+    }
+    const dock = await inspectDockLauncherStatus();
+    sendJson(res, 200, { ok: opRes.ok, error: opRes.error, launcher: { ...inspectDirectCdpLauncher(), dock } });
     return true;
   }
 

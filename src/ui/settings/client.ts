@@ -204,7 +204,7 @@ export function renderSettingsClientScript(opts: SettingsClientOptions): string 
     '        rowHtml("工作区体验增强" + sliceTag(m.workspaceUx), "紧凑对话排版、窗口未读任务计数与长文本粘贴自动转附件", switchHtml("modules.workspaceUx", m.workspaceUx, "工作区增强")),',
     '        rowHtml("轻量简体中文界面" + sliceTag(m.i18n), "仅润色高频界面词条，不改动对话正文与代码块", switchHtml("modules.i18n", m.i18n, "轻量中文界面"))',
     '      ].join("")),',
-    '      renderCdpSection(cfg, cdpInfo),',
+    '      renderCdpSection(cfg, cdpInfo, launcher),',
     '      sectionHtml("memory", "核心引擎限额", "修改后自动同步启动器", [',
     '        rowHtml("内存软上限 (GOMEMLIMIT)", "超出上限后核心引擎主动加快内存回收并归还空闲页", segHtml("memory.gomemlimit", mem.gomemlimit, [["2048MiB", "2 GB"], ["2560MiB", "2.5 GB"], ["3072MiB", "3 GB"], ["4096MiB", "4 GB"]])),',
     '        rowHtml("回收积极度 (GOGC)", "数值越小回收越早、内存占用越省，默认推荐 50", segHtml("memory.gogc", mem.gogc, [["35", "35"], ["50", "50"], ["75", "75"], ["100", "100"]])),',
