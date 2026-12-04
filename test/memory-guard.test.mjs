@@ -5,7 +5,10 @@ import { join } from 'node:path';
 import test from 'node:test';
 import {
   classifySessionTask,
+  collectProjectWorkspaces,
   extractSessionTasks,
+  isSystemOrDesktopAppProc,
+  isValidProjectWorkspacePath,
   parseEtimeSec,
   parseListeningLsofOutput,
   parseSizeMb,
@@ -207,4 +210,125 @@ test('terminateSessionTaskBatch stops valid child tasks while rejecting core and
   assert.deepEqual(res.stopped, [400, 401]);
   assert.deepEqual(res.failed.map(f => f.pid), [200, 300, 999]);
   assert.deepEqual(killed, [[400, 'SIGTERM'], [401, 'SIGTERM']]);
+});
+
+test('collectProjectWorkspaces filters non-project paths and extractSessionTasks builds 3-level project_groups including detached project services', () => {
+  assert.equal(isValidProjectWorkspacePath('/Users/dev'), false);
+  assert.equal(isValidProjectWorkspacePath('/Users/dev/.orca/bots/demo'), false);
+  assert.equal(isValidProjectWorkspacePath('/tmp'), false);
+  assert.equal(isValidProjectWorkspacePath('/Users/dev/Developer/Satin'), true);
+  assert.equal(isSystemOrDesktopAppProc('/Applications/WeChat.app/Contents/MacOS/WeChat'), true);
+  assert.equal(isSystemOrDesktopAppProc('/usr/libexec/rapportd'), true);
+  assert.equal(isSystemOrDesktopAppProc('python3 serve.py 5192 .'), false);
+
+  const summaryIndex = new Map([
+    ['conv-satin-1', {
+      id: 'conv-satin-1',
+      title: 'Satin 官网设计稿预览',
+      projectId: 'proj-satin',
+      projectName: 'Satin',
+      workspacePaths: ['/Users/dev/Developer/opensource/Satin'],
+      parentId: '',
+      status: 'CASCADE_RUN_STATUS_RUNNING',
+      updatedAtMs: 2000
+    }],
+    ['conv-plume-1', {
+      id: 'conv-plume-1',
+      title: 'Plume 构建测试',
+      projectId: 'proj-plume',
+      projectName: 'plume',
+      workspacePaths: ['/Users/dev/Developer/plume'],
+      parentId: '',
+      status: 'CASCADE_RUN_STATUS_RUNNING',
+      updatedAtMs: 1800
+    }],
+    ['conv-standalone-1', {
+      id: 'conv-standalone-1',
+      title: '独立会话排查任务',
+      projectId: '',
+      projectName: '',
+      workspacePaths: [],
+      parentId: '',
+      status: 'CASCADE_RUN_STATUS_RUNNING',
+      updatedAtMs: 1900
+    }],
+    ['conv-orca-bot', {
+      id: 'conv-orca-bot',
+      title: 'Orca Bot',
+      projectId: 'orca',
+      projectName: 'orca',
+      workspacePaths: ['/Users/dev/.orca/bots/helper'],
+      parentId: '',
+      status: 'CASCADE_RUN_STATUS_IDLE',
+      updatedAtMs: 2500
+    }]
+  ]);
+
+  const workspaces = collectProjectWorkspaces(summaryIndex, []);
+  assert.equal(workspaces.some(w => w.path.includes('.orca')), false);
+  assert.equal(workspaces.length, 2);
+
+  const procs = [
+    { pid: 100, ppid: 1, mem_mb: 500, args: '/Applications/Antigravity.app/Contents/MacOS/Antigravity' },
+    { pid: 200, ppid: 100, mem_mb: 1400, args: '/Applications/Antigravity.app/Contents/Resources/bin/language_server --standalone' },
+    { pid: 300, ppid: 200, mem_mb: 48, args: 'node sidecar_sdk/register_loader.js keel' },
+    // 脱离进程树（ppid=1）但命中 Satin 项目的本地 HTTP 服务
+    { pid: 501, ppid: 1, mem_mb: 12, cpu_pct: 0.3, args: 'python3 serve.py 5192 .' },
+    // 桌面应用监听端口：必须被严格排除
+    { pid: 502, ppid: 1, mem_mb: 180, cpu_pct: 1.0, args: '/Applications/WeChat.app/Contents/MacOS/WeChat' },
+    // 会话进程树下的 plume 测试进程
+    { pid: 503, ppid: 200, mem_mb: 64, cpu_pct: 8.0, args: 'go test ./...' },
+    // 独立会话下的子进程
+    { pid: 504, ppid: 200, mem_mb: 45, cpu_pct: 2.0, args: 'python3 analyze.py' }
+  ];
+  const listeningMap = new Map([
+    [300, [{ host: '127.0.0.1', port: 49746, endpoint: '127.0.0.1:49746', protocol: 'tcp', url: '' }]],
+    [501, [{ host: '127.0.0.1', port: 5192, endpoint: '127.0.0.1:5192', protocol: 'http', url: 'http://127.0.0.1:5192' }]],
+    [502, [{ host: '127.0.0.1', port: 19999, endpoint: '127.0.0.1:19999', protocol: 'tcp', url: '' }]]
+  ]);
+  const procDetailsMap = new Map([
+    [501, { cwd: '/Users/dev/Developer/opensource/Satin', convId: '' }],
+    [502, { cwd: '/Users/dev/Developer/opensource/Satin', convId: '' }],
+    [503, { cwd: '/Users/dev/Developer/plume', convId: '' }],
+    [504, { cwd: '/tmp', convId: 'conv-standalone-1' }]
+  ]);
+
+  const tasks = extractSessionTasks(procs, {
+    lsPid: 200,
+    agMainPid: 100,
+    knownPids: new Set([100, 200, 300]),
+    selfPid: 300,
+    minDisplayMb: 15,
+    listeningMap,
+    procDetailsMap,
+    summaryIndex,
+    projectWorkspaces: workspaces
+  });
+
+  // 应包含 501（脱离进程树的 Satin 项目服务）、503（plume 会话测试）、504（独立会话）；不含 300（Sidecar）与 502（桌面应用 WeChat）
+  assert.deepEqual(tasks.items.map(t => t.pid).sort((a, b) => a - b), [501, 503, 504]);
+  assert.equal(tasks.listening_count, 1);
+  assert.deepEqual(tasks.project_service_pids, [501]);
+
+  const satinProj = tasks.project_groups.find(pg => pg.project_name === 'Satin');
+  assert.ok(satinProj);
+  assert.equal(satinProj.is_project, true);
+  assert.equal(satinProj.port_count, 1);
+  assert.equal(satinProj.sessions[0].conversation_id, 'conv-satin-1');
+  assert.equal(satinProj.sessions[0].items[0].source, 'project-service');
+  assert.equal(satinProj.sessions[0].items[0].stoppable, true);
+
+  const standaloneProj = tasks.project_groups.find(pg => pg.key === '__standalone__');
+  assert.ok(standaloneProj);
+  assert.equal(standaloneProj.project_name, '独立会话');
+  assert.equal(standaloneProj.is_project, false);
+  assert.equal(standaloneProj.sessions[0].conversation_id, 'conv-standalone-1');
+
+  // healer 安全停止：认证项目服务 501 可停止，WeChat 502 即使误传入白名单也必须因 /Applications/ 硬规则拦截
+  const killed = [];
+  const fakeKill = (pid, sig) => killed.push([pid, sig]);
+  const allowed = new Set([501, 502]);
+  assert.equal(terminateSessionTaskProcess({ pid: 501, rawProcs: procs, currentPid: 300, allowedProjectServicePids: allowed, killFn: fakeKill }).ok, true);
+  assert.equal(terminateSessionTaskProcess({ pid: 502, rawProcs: procs, currentPid: 300, allowedProjectServicePids: allowed, killFn: fakeKill }).ok, false);
+  assert.deepEqual(killed, [[501, 'SIGTERM']]);
 });

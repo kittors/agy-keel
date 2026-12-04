@@ -240,12 +240,16 @@ export async function startKeelMicrokernel({
       if (req.method === 'GET' && url.pathname === '/api/state') {
         const memMod = registry.get('memoryGuard');
         const spMod = registry.get('spotlight');
+        const forceRefresh = url.searchParams.get('refresh') === '1';
+        const memorySnap = memMod
+          ? (forceRefresh ? await memMod.refresh().catch(() => memMod.getSnapshot()) : memMod.getSnapshot())
+          : null;
         sendJson(res, 200, {
           version: VERSION,
           config: configStore.get(),
           modules: registry.stats(),
           cdp: cdpHub.getStatus(),
-          memory: memMod?.getSnapshot() || null,
+          memory: memorySnap,
           history: memMod?.getHistory() || [],
           spotlight: spMod?.getSnapshot() || null
         });
