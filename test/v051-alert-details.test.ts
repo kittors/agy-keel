@@ -158,8 +158,15 @@ test('evaluateHealth provides structured metrics and sub-items for memory, dupDb
   assert.ok(taskAlert?.items?.[0]?.sub?.includes('PID 401'));
 });
 
-test('aux-panel renders structured alert metrics, hotspot rows, single-alert deduplication, and settled hold hysteresis', () => {
-  const html = renderAuxPanelHtml({ authToken: 'tok', version: '0.5.1', initialTab: 'monitor' });
+test('aux-panel renders floating anchored alert popover with metrics, hotspot rows, and settled hold hysteresis', () => {
+  const html = renderAuxPanelHtml({ authToken: 'tok', version: '0.5.3', initialTab: 'monitor' });
+  assert.ok(html.includes('id="alert-popover"'));
+  assert.ok(html.includes('id="alert-pop-close" type="button" class="sn-btn sn-ghost sn-ibtn mg-alert-pop-x"'));
+  assert.ok(html.includes('.mg-alert-pop {'));
+  assert.ok(html.includes('position: fixed; z-index: 9996;'));
+  assert.ok(!html.includes('class="mg-alert-drawer"'), 'alert details should render in a floating popover rather than an inline push-down drawer');
+  assert.ok(html.includes('function placeAlertPopover()'));
+  assert.ok(html.includes('function closeAlertPopover()'));
   assert.ok(html.includes('.mg-alert-metrics'));
   assert.ok(html.includes('.mg-alert-chip'));
   assert.ok(html.includes('.mg-alert-sublist'));

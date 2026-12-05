@@ -62,7 +62,7 @@ export function renderAuxPanelTemplate(params: AuxTemplateParams): string {
         <div id="monitor-real" class="keel-tab-stage" hidden>
         <div id="alert-card" class="mg-alert-card" hidden>
           <div class="mg-alert-top">
-            <button id="alert-toggle" type="button" class="sn-item mg-alert-hd" aria-expanded="false">
+            <button id="alert-toggle" type="button" class="sn-item mg-alert-hd" aria-expanded="false" aria-haspopup="dialog" aria-controls="alert-popover">
               ${icons.warning}
               <span id="alert-text" class="mg-alert-txt"></span>
               <span id="alert-more" class="mg-alert-more"></span>
@@ -74,7 +74,6 @@ export function renderAuxPanelTemplate(params: AuxTemplateParams): string {
               <span class="mg-ok-layer">${icons.check}<span class="mg-ok-txt">已完成</span></span>
             </button>
           </div>
-          <div class="mg-alert-drawer"><div class="mg-alert-drawer-in"><div id="alert-list" class="mg-alert-list"></div></div></div>
         </div>
 
         <div class="mg-card">
@@ -221,6 +220,15 @@ export function renderAuxPanelTemplate(params: AuxTemplateParams): string {
     <div id="keel-tip" class="sn-tip" role="tooltip"></div>
     <div id="keel-ch-tip" class="sn-ch-tip" aria-hidden="true"></div>
     <div id="keel-dp-panel" class="sn-pk-panel" role="dialog" aria-label="选择日期范围" aria-hidden="true"></div>
+    <div id="alert-popover" class="mg-alert-pop" role="dialog" aria-label="运行提醒详情" aria-hidden="true">
+      <div class="mg-alert-pop-hd">
+        <span id="alert-pop-dot" class="mg-alert-pop-dot"></span>
+        <span id="alert-pop-title" class="mg-alert-pop-title">运行提醒</span>
+        <span id="alert-pop-badge" class="mg-alert-pop-badge" hidden></span>
+        <button id="alert-pop-close" type="button" class="sn-btn sn-ghost sn-ibtn mg-alert-pop-x" aria-label="关闭提醒详情">${icons.x}</button>
+      </div>
+      <div id="alert-list" class="mg-alert-list"></div>
+    </div>
     <div id="keel-toast" class="keel-toast" role="status" aria-live="polite" aria-hidden="true"></div>
   </div>
   <script>${fullScript}</script>

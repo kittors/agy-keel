@@ -113,7 +113,8 @@ export function createMemoryGuardModule({
     if (hotspotScanPromise && !forceRescan) return hotspotScanPromise;
     const task = (async () => {
       const cfg = configStore.get();
-      const res = await scanFdHotspotsAsync(archivePaths, cfg.memory, { forceRescan });
+      const res = await scanFdHotspotsAsync(archivePaths, cfg.memory, { forceRescan, shouldAbort: () => !running });
+      if (!running) return res;
       latestHotspots = res;
       latestHotspotsAt = Date.now();
       if (latestSnapshot) applyHealth(latestSnapshot, cfg);
@@ -141,7 +142,7 @@ export function createMemoryGuardModule({
       appendMetricPoint(cleanSnap, cfg.memory);
       cleanSnap.growth_mb_per_hour = computeGrowthSlopeMbPerHour(history);
       if (includeHotspots) await refreshHotspots();
-      else if (!latestHotspots || Date.now() - latestHotspotsAt >= 180_000) void refreshHotspots().catch(() => {});
+      else if (running && latestHotspotsAt > 0 && Date.now() - latestHotspotsAt >= 180_000) void refreshHotspots().catch(() => {});
       if (includePages && cdpHub) cleanSnap.renderer_pages = await cdpHub.inspectRendererHeaps();
       applyHealth(cleanSnap, cfg);
       latestSnapshot = cleanSnap;

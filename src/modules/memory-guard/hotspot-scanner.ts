@@ -92,13 +92,16 @@ export interface AsyncPngEntry {
 export async function walkPngFilesAsync(
   dirPath: string,
   rootDir = dirPath,
-  clock: { sliceStart: number } = { sliceStart: performance.now() }
+  clock: { sliceStart: number } = { sliceStart: performance.now() },
+  shouldAbort?: () => boolean
 ): Promise<AsyncPngEntry[]> {
   const out: AsyncPngEntry[] = [];
   const stack: string[] = [dirPath];
   while (stack.length > 0) {
+    if (shouldAbort?.()) return out;
     if (performance.now() - clock.sliceStart >= SLICE_BUDGET_MS) {
       await yieldEventLoop();
+      if (shouldAbort?.()) return out;
       clock.sliceStart = performance.now();
     }
     const cur = stack.pop()!;
@@ -144,7 +147,7 @@ export function invalidateHotspotCache(brainDir?: string, conversationId?: strin
 export async function scanFdHotspotsAsync(
   { brainDir, conversationsDir, cliConversationsDir }: ArchivePaths,
   memCfg: Partial<MemoryGuardConfig> = {},
-  { nowMs = Date.now(), forceRescan = false } = {}
+  { nowMs = Date.now(), forceRescan = false, shouldAbort }: { nowMs?: number; forceRescan?: boolean; shouldAbort?: () => boolean } = {}
 ): Promise<FdHotspotsScanResult> {
   const idleMs = Number(memCfg.brainIdleHours || 6) * 3600 * 1000;
   const pngThreshold = Number(memCfg.brainPngArchiveThreshold || 250);
@@ -162,9 +165,11 @@ export async function scanFdHotspotsAsync(
     const seenIds = new Set<string>();
 
     for (const entry of entries) {
+      if (shouldAbort?.()) break;
       if (!entry.isDirectory() || !VALID_ID_RE.test(entry.name)) continue;
       if (performance.now() - clock.sliceStart >= SLICE_BUDGET_MS) {
         await yieldEventLoop();
+        if (shouldAbort?.()) break;
         clock.sliceStart = performance.now();
       }
       const cid = entry.name;
@@ -178,7 +183,8 @@ export async function scanFdHotspotsAsync(
       if (cached && cached.stamp === stamp && nowMs - cached.cachedAtMs < CACHE_TTL_MS) {
         summary = cached;
       } else {
-        const pngs = await walkPngFilesAsync(convDir, convDir, clock);
+        const pngs = await walkPngFilesAsync(convDir, convDir, clock, shouldAbort);
+        if (shouldAbort?.()) break;
         let totalBytes = 0;
         let latestMediaMtimeMs = 0;
         for (const p of pngs) {
@@ -205,7 +211,7 @@ export async function scanFdHotspotsAsync(
     }
 
     for (const oldId of cache.keys()) {
-      if (!seenIds.has(oldId)) cache.delete(oldId);
+      if (!shouldAbort?.() && !seenIds.has(oldId)) cache.delete(oldId);
     }
     while (cache.size > MAX_CACHE_ENTRIES) {
       const oldest = cache.keys().next().value;
@@ -223,7 +229,7 @@ export async function scanFdHotspotsAsync(
   let cliDbCount = 0;
   let cliTotalMb = 0;
   const staleCliDbs: Array<{ name: string; full: string; mtimeMs: number; sizeMb: number }> = [];
-  if (cliConversationsDir) {
+  if (cliConversationsDir && !shouldAbort?.()) {
     let names: string[];
     try {
       names = (await readdir(cliConversationsDir)).filter(f => f.endsWith('.db'));
@@ -234,8 +240,10 @@ export async function scanFdHotspotsAsync(
     const minAgeMs = Number(memCfg.cliDbMinAgeHours || 48) * 3600 * 1000;
     const allDbs: Array<{ name: string; full: string; mtimeMs: number; sizeMb: number }> = [];
     for (const name of names) {
+      if (shouldAbort?.()) break;
       if (performance.now() - clock.sliceStart >= SLICE_BUDGET_MS) {
         await yieldEventLoop();
+        if (shouldAbort?.()) break;
         clock.sliceStart = performance.now();
       }
       const full = join(cliConversationsDir, name);

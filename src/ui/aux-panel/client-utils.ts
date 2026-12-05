@@ -292,6 +292,7 @@ export function renderAuxClientUtilsScript(clientBootJson: string): string {
     '  }',
     '  function openSettingsPage(cat) {',
     '    hideTip();',
+    '    if (typeof closeAlertPopover === "function") closeAlertPopover();',
     '    const safeCat = typeof cat === "string" && ["modules", "memory", "spotlight", "enhance", "appearance", "prefs"].indexOf(cat) !== -1 ? cat : "";',
     '    if (window.parent && window.parent !== window) {',
     '      try { window.parent.postMessage({ type: "agy-keel-open-settings", cat: safeCat }, "*"); } catch (_err) {}',
