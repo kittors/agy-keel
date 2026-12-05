@@ -11,7 +11,7 @@ export async function handleTelemetryRoutes(ctx: RouteContext): Promise<boolean>
     const store = ctx.getTelemetry();
     const forceRefresh = url.searchParams.get('refresh') === '1';
     store?.syncActiveIfStale({ force: forceRefresh, minIntervalMs: 5000, maxFiles: 12 });
-    const range = url.searchParams.get('range') || configStore.get().overviewRange || 'month';
+    const range = url.searchParams.get('range') || configStore.get().overviewRange || 'today';
     const fromMs = url.searchParams.get('from');
     const toMs = url.searchParams.get('to');
     const account = url.searchParams.get('account') || 'all';

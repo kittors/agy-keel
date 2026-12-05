@@ -56,11 +56,11 @@ export function evaluateHealth(
       && (isFalling || ls.mem_mb < activeLimitMb * 0.72);
     const limitMismatchHint = activeLimitMb > 0 && cfgLimitMb > 0 && activeLimitMb !== cfgLimitMb
       ? ` 当前进程沿用上次启动的 ${(activeLimitMb / 1024).toFixed(1).replace(/\.0$/, '')} GB 上限，新限额 ${(cfgLimitMb / 1024).toFixed(1).replace(/\.0$/, '')} GB 将在下次空闲重启生效。`
-      : '';
+      : (!ls.has_gomemlimit ? ' 当前核心引擎未注入启动器内存上限（Go 进程无法由外部强制 GC），建议前往设置配置上限；一键瘦身仅温和回收页面堆与高占插件。' : '');
     if (ls.mem_mb >= lsMemCrit) {
-      addAlert('critical', `核心引擎内存过高（${Math.round(ls.mem_mb)} MB）`, `已超过 ${lsMemCrit} MB 高危线。可立即一键安全瘦身释放渲染器与缓存内存（不中断当前会话）。${limitMismatchHint}`, '一键瘦身', 'relieve', { actionType: 'relieve', actionPart: 'ls' });
+      addAlert('critical', `核心引擎内存过高（${Math.round(ls.mem_mb)} MB）`, `已超过 ${lsMemCrit} MB 高危线。可快速回收页面堆、孤儿与高占插件（不断会话）。${limitMismatchHint}`, '一键瘦身', 'relieve', { actionType: 'relieve', actionPart: 'ls' });
     } else if (ls.mem_mb >= lsMemWarn && !withinActiveLimitAndCooling) {
-      addAlert('warn', `核心引擎内存偏高（${Math.round(ls.mem_mb)} MB）`, `已超过 ${lsMemWarn} MB 预警线。可一键安全瘦身回收窗口堆与历史缓存，全程不断会话。${limitMismatchHint}`, '一键瘦身', 'relieve', { actionType: 'relieve', actionPart: 'ls' });
+      addAlert('warn', `核心引擎内存偏高（${Math.round(ls.mem_mb)} MB）`, `已超过 ${lsMemWarn} MB 预警线。可快速回收页面堆与空闲缓存（不断会话）。${limitMismatchHint}`, '一键瘦身', 'relieve', { actionType: 'relieve', actionPart: 'ls' });
     }
     if (ls.total_fds >= lsFdsCrit) {
       addAlert('critical', `引擎文件打开数接近上限（${ls.total_fds} / 10,240）`, '已打开文件数逼近系统上限，容易引发保存失败或断连，建议立即归档闲置会话。', '立即归档', 'maintain', { actionType: 'maintain' });

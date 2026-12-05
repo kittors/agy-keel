@@ -41,7 +41,7 @@ export const DEFAULT_CONFIG: KeelConfig = Object.freeze({
   language: 'auto',
   currency: 'USD',
   tokenUnit: 'compact',
-  overviewRange: '7d',
+  overviewRange: 'today',
   selfMemWarnMb: 120,
   autoRelaunchWithCdp: true,
   macAutoCdpHint: true,

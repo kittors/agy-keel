@@ -52,7 +52,7 @@ export function renderAuxClientDatePickerScript(): string {
     '      const a = new Date(customFromMs), b = new Date(customToMs);',
     '      return dpSameDay(a, b) ? dpFmtShort(a) : (dpFmtShort(a) + " - " + dpFmtShort(b));',
     '    }',
-    '    return RANGE_LABELS[usageRange] || "本月";',
+    '    return RANGE_LABELS[usageRange] || "今日";',
     '  }',
     '  function formatFilterDateSpan(u) {',
     '    if (usageRange === "24h" && u && u.windowStartMs && u.windowEndMs) return dpFmtDayTime(u.windowStartMs) + " - " + dpFmtDayTime(u.windowEndMs);',

@@ -194,10 +194,10 @@ export function createMemoryGuardModule({
     }
   }
 
-  async function runMaintenance({ manual = true } = {}) {
+  async function runMaintenance({ manual = true, fast = false, snapshot = null }: { manual?: boolean; fast?: boolean; snapshot?: MemorySnapshot | null } = {}) {
     const cfg = configStore.get();
     const mem = cfg.memory;
-    const snap = await refresh({ includeHotspots: true });
+    const snap = fast && snapshot ? snapshot : await refresh({ includeHotspots: !fast });
     const result: Record<string, unknown> = {
       archivedBrains: [],
       archivedCliDbs: [],
@@ -211,7 +211,8 @@ export function createMemoryGuardModule({
       result.orphansCleaned = cleaned;
       if (cleaned.length > 0) appendAlert('HEAL', `回收 ${cleaned.length} 个孤儿进程`);
     }
-    if (manual || mem.autoArchiveIdleBrainPngs) {
+    const shouldArchiveBrains = !fast || Boolean(latestHotspots && latestHotspots.eligibleBrainCount > 0);
+    if (shouldArchiveBrains && (manual || mem.autoArchiveIdleBrainPngs)) {
       const archived = await archiveIdleBrainPngs(archivePaths, mem);
       result.archivedBrains = archived;
       for (const b of archived) appendAlert('HEAL', `无损归档会话 ${b.conversationId.slice(0, 12)} 的 ${b.pngCount} 张截图 (${b.sizeMb} MB)`);
@@ -231,18 +232,19 @@ export function createMemoryGuardModule({
       }
     }
 
-    if (snap?.criticals?.length) {
-      const msg = snap.criticals.join('；');
-      appendAlert('CRITICAL', msg);
-      maybeNotify(mem, 'critical', 'Keel 内存守护', '检测到高内存/句柄风险（未中断会话）', msg);
-    } else if (snap?.warnings?.length) {
-      const msg = snap.warnings.join('；');
-      appendAlert('WARN', msg);
-      maybeNotify(mem, 'warn', 'Keel 内存守护', '资源占用提醒', msg);
+    if (!fast) {
+      if (snap?.criticals?.length) {
+        const msg = snap.criticals.join('；');
+        appendAlert('CRITICAL', msg);
+        maybeNotify(mem, 'critical', 'Keel 内存守护', '检测到高内存/句柄风险（未中断会话）', msg);
+      } else if (snap?.warnings?.length) {
+        const msg = snap.warnings.join('；');
+        appendAlert('WARN', msg);
+        maybeNotify(mem, 'warn', 'Keel 内存守护', '资源占用提醒', msg);
+      }
+      latestHotspots = scanFdHotspots(archivePaths, mem);
+      await refresh();
     }
-
-    latestHotspots = scanFdHotspots(archivePaths, mem);
-    await refresh();
     return result;
   }
 
@@ -319,6 +321,7 @@ export function createMemoryGuardModule({
     async relievePressure() {
       return runSafeMemoryRelief({
         getMemoryConfig: () => configStore.get().memory,
+        getLatestSnapshot: () => latestSnapshot,
         refresh,
         triggerGc: (targetId = null) => (cdpHub ? cdpHub.triggerGentleGc({ targetId }) : Promise.resolve({ ok: false, reclaimedMb: 0, pagesProcessed: 0 })),
         runMaintenance,

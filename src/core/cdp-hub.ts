@@ -189,19 +189,22 @@ export function createSharedCdpHub({
   async function triggerGentleGc({ targetId = null }: { targetId?: string | null } = {}) {
     const { available, port, targets } = await listPages();
     if (!available) return { ok: false, reason: 'cdp_unavailable', port: null, reclaimedMb: 0, results: [] };
-    const chosen = targetId ? targets.filter(t => t.id === targetId) : targets.slice(0, 12);
-    const results: Array<Record<string, unknown>> = [];
+    const chosen = (targetId
+      ? targets.filter(t => t.id === targetId)
+      : targets.filter(t => t.webSocketDebuggerUrl && !String(t.url || '').startsWith('data:'))
+    ).slice(0, 12);
 
-    for (const target of chosen) {
-      if (!target.webSocketDebuggerUrl) continue;
+    const results: Array<Record<string, unknown>> = await Promise.all(chosen.map(async target => {
+      if (!target.webSocketDebuggerUrl) return { id: target.id, title: String(target.title || ''), reclaimedMb: 0 };
       try {
-        const res = await withCdpSession(target.webSocketDebuggerUrl, async ({ send }) => {
+        return await withCdpSession(target.webSocketDebuggerUrl, async ({ send }) => {
           await send('Performance.enable');
           const beforeList = (await send<{ metrics?: Array<{ name: string; value: number }> }>('Performance.getMetrics'))?.metrics || [];
           const beforeMb = toMb(beforeList.find(m => m.name === 'JSHeapUsedSize')?.value);
           await send('HeapProfiler.enable');
           await send('HeapProfiler.collectGarbage');
           await send('Memory.forciblyPurgeMemory').catch(() => {});
+          await send('HeapProfiler.disable').catch(() => {});
           const afterList = (await send<{ metrics?: Array<{ name: string; value: number }> }>('Performance.getMetrics'))?.metrics || [];
           const afterMb = toMb(afterList.find(m => m.name === 'JSHeapUsedSize')?.value);
           return {
@@ -212,12 +215,11 @@ export function createSharedCdpHub({
             afterMb,
             reclaimedMb: Number(Math.max(0, beforeMb - afterMb).toFixed(1))
           };
-        }, 4000);
-        results.push(res);
+        }, 1800);
       } catch (err) {
-        results.push({ id: target.id, title: String(target.title || ''), error: err instanceof Error ? err.message : String(err) });
+        return { id: target.id, title: String(target.title || ''), error: err instanceof Error ? err.message : String(err) };
       }
-    }
+    }));
 
     const reclaimedMb = Number(results.reduce((sum, r) => sum + (Number(r.reclaimedMb) || 0), 0).toFixed(1));
     return { ok: true, port, reclaimedMb, pagesProcessed: results.length, results };

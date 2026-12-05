@@ -203,6 +203,9 @@ export function renderAuxAnalyticsCss(): string {
       .keel-tier-chip { padding: 1px 5px; border-radius: 4px; background: var(--sn-pill-bg); color: var(--sn-label3); font: 500 10px/13px var(--sn-sans); flex: none; }
       .keel-req-v { color: var(--sn-label); font-weight: 500; }
       .keel-req-sub { font: 400 11px/15px var(--sn-sans); color: var(--sn-label3); font-variant-numeric: tabular-nums; }
+      .keel-req-metrics { display: inline-flex; align-items: center; justify-content: flex-end; gap: 4px; white-space: nowrap; }
+      .keel-req-metrics b { font-weight: 500; }
+      .keel-req-metrics .keel-m-sep { color: var(--sn-label3); opacity: .45; }
       .keel-st-badge { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: var(--sn-r-full); font: 500 11px/15px var(--sn-sans); white-space: nowrap; }
       .keel-st-badge i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; flex: none; }
       .keel-st-badge.is-ok { background: var(--sn-success-bg); color: var(--sn-success); }
@@ -218,9 +221,10 @@ export function renderAuxAnalyticsCss(): string {
       .keel-req-err { margin-top: 8px; padding: 6px 8px; border-radius: 6px; background: var(--sn-danger-bg); color: var(--sn-danger-ink); font: 400 11px/15px var(--sn-mono); word-break: break-word; }
 
       .keel-only-narrow { display: none; }
-      .mg-metric-val.tone-ok, .mg-mem.tone-ok, .keel-kpi-line b.tone-ok, .keel-req-sub.tone-ok, .keel-req-detail-grid b.tone-ok { color: var(--sn-success); }
-      .mg-metric-val.tone-warn, .mg-mem.tone-warn, .mg-ic-naked.tone-warn, .keel-req-sub.tone-warn { color: var(--sn-warning); }
-      .mg-metric-val.tone-crit, .mg-mem.tone-crit, .keel-req-sub.tone-crit, .keel-req-detail-grid b.tone-crit { color: var(--sn-danger); }
+      .mg-metric-val.tone-ok, .mg-mem.tone-ok, .keel-kpi-line b.tone-ok, .keel-req-sub.tone-ok, .keel-req-sub .tone-ok, .keel-req-detail-grid b.tone-ok { color: var(--sn-success); }
+      .keel-kpi-line b.tone-info, .keel-req-sub.tone-info, .keel-req-sub .tone-info, .keel-req-detail-grid b.tone-info { color: var(--sn-accent); }
+      .mg-metric-val.tone-warn, .mg-mem.tone-warn, .mg-ic-naked.tone-warn, .keel-req-sub.tone-warn, .keel-req-sub .tone-warn, .keel-req-detail-grid b.tone-warn { color: var(--sn-warning); }
+      .mg-metric-val.tone-crit, .mg-mem.tone-crit, .keel-req-sub.tone-crit, .keel-req-sub .tone-crit, .keel-req-detail-grid b.tone-crit { color: var(--sn-danger); }
       .mg-empty { padding: 20px 12px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; color: var(--sn-label3); font: 400 12px/18px var(--sn-sans); }
 
       /* 1:1 几何同构骨架微调样式 */
