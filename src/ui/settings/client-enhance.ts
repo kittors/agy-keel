@@ -81,6 +81,7 @@ export function renderSettingsEnhanceSectionsScript(): string {
     '    const layoutSec = sectionHtml("appearance", "排版与面板布局", "实时应用到宿主窗口", [',
     '      rowHtml("语言与更新说明 (Language)", "跟随系统自动识别中英文，或手动指定面板与更新日志语言", segHtml("language", cfg.language || "auto", [["auto", "跟随系统"], ["zh-CN", "简体中文"], ["en-US", "English"]])),',
     '      rowHtml("紧凑对话排版", subNote("适度收紧对话消息纵向留白，提高长对话信息密度"), switchHtml("ux.compactLayout", ux.compactLayout, "紧凑排版", uxOff), uxOff),',
+    '      rowHtml("长对话视口外渲染休眠", subNote("使用原生 content-visibility 跳过视口外历史消息光栅化，显著降低主窗口与 GPU 内存，不影响搜索与复制"), switchHtml("ux.longChatRenderTrim", ux.longChatRenderTrim !== false, "长对话渲染休眠", uxOff), uxOff),',
     '      rowHtml("保持轮次导航大纲常显", subNote("防止右侧对话轮次导航指示器自动淡出隐藏"), switchHtml("ux.keepTurnOutline", ux.keepTurnOutline, "轮次大纲常显", uxOff), uxOff),',
     '      rowHtml("保持右侧 Overview 展开", subNote("切换会话时自动展开右侧总览面板"), switchHtml("ux.keepOverviewOpen", ux.keepOverviewOpen, "保持总览展开", uxOff), uxOff),',
     '      rowHtml("窄屏固定 Overview 面板", subNote("窗口宽度较窄时仍强制显示右侧总览面板"), switchHtml("ux.pinOverviewNarrow", ux.pinOverviewNarrow, "窄屏固定总览", uxOff), uxOff),',

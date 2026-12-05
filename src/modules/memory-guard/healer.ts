@@ -1,6 +1,7 @@
 export {
   archiveIdleBrainPngs,
   archiveStaleCliDbs,
+  cleanIdleTempMedia,
   cleanOldSpills,
   getConversationLastActivityMs,
   listArchives,

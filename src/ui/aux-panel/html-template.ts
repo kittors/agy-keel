@@ -198,7 +198,7 @@ export function renderAuxPanelTemplate(params: AuxTemplateParams): string {
             <div id="sidecar-list" class="mg-list-card"></div>
           </div>
           <div id="proc-heap-group" class="mg-group" hidden>
-            <div class="mg-group-hd"><span class="mg-group-title">渲染窗口 JS 堆</span><span id="heap-summary" class="mg-group-meta">--</span></div>
+            <div class="mg-group-hd"><span class="mg-group-title">渲染窗口 JS 堆</span><span style="display:inline-flex;align-items:center;gap:8px;"><span id="heap-summary" class="mg-group-meta">--</span><span id="heap-idle-act"></span></span></div>
             <div id="heap-list" class="mg-list-card"></div>
           </div>
           <div id="proc-sys-empty" class="mg-card" hidden><div class="keel-proc-empty">${icons.emptyActivity}<div class="keel-proc-empty-title">没有匹配筛选条件的系统进程</div><div class="keel-proc-empty-sub">尝试更换进程名、窗口标题或 PID 关键词</div></div></div>

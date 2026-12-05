@@ -39,6 +39,9 @@ if (api) {
         main article p, [class*="markdown"] p { margin-top: 0.42em !important; margin-bottom: 0.42em !important; }
       `);
     }
+    if (ux.longChatRenderTrim !== false) {
+      rules.push('[data-testid="user-input-step"], [data-testid="assistant-step"], [data-testid="step-container"], main article { content-visibility: auto; contain-intrinsic-size: auto 140px; }');
+    }
     if (ux.keepTurnOutline) {
       rules.push('.conversation-navigator.invisible { visibility: visible !important; opacity: 0.85 !important; pointer-events: auto !important; }');
     }

@@ -50,11 +50,71 @@ export function isHubPageTarget(target: CdpTarget | null | undefined): boolean {
 export function classifyPageTarget(target: CdpTarget | null | undefined): string {
   const url = String(target?.url || '');
   const title = String(target?.title || '');
+  if (isHubPageTarget(target)) return 'antigravity-hub';
   if (/keel/i.test(title) || url.includes('agy-keel')) return 'keel-panel';
   if (/sidecar|plugin:\/\//i.test(url)) return 'plugin-view';
   if (/devtools:\/\//i.test(url)) return 'devtools';
-  if (isHubPageTarget(target)) return 'antigravity-hub';
   return 'webview';
+}
+
+export function isLocalPreviewTarget(target: CdpTarget | null | undefined): boolean {
+  try {
+    const u = new URL(String(target?.url || ''));
+    return ['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
+export function isClosableWebviewTarget(target: CdpTarget | null | undefined): boolean {
+  if (!target?.id) return false;
+  const url = String(target.url || '');
+  if (!/^https?:\/\//i.test(url)) return false;
+  return classifyPageTarget(target) === 'webview';
+}
+
+export async function closeCdpTarget(port: number | null, target: CdpTarget): Promise<boolean> {
+  if (!port || !target?.id || !isClosableWebviewTarget(target)) return false;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2000);
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/json/close/${encodeURIComponent(target.id)}`, { signal: controller.signal });
+    if (res.ok) return true;
+  } catch {} finally {
+    clearTimeout(timer);
+  }
+  if (!target.webSocketDebuggerUrl) return false;
+  try {
+    await withCdpSession(target.webSocketDebuggerUrl, async ({ send }) => {
+      await send('Target.closeTarget', { targetId: target.id });
+    }, 2000);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function closeWebviewFromList(
+  port: number | null,
+  targets: CdpTarget[],
+  targetId?: string | null
+): Promise<{ ok: boolean; id?: string; title?: string; error?: string }> {
+  if (!port || !targetId) return { ok: false, error: '未连接调试通道或目标无效' };
+  const target = targets.find(t => t.id === targetId);
+  if (!target || !isClosableWebviewTarget(target)) return { ok: false, error: '该页面受保护，仅支持关闭内嵌网页或图片预览页' };
+  const closed = await closeCdpTarget(port, target);
+  return closed ? { ok: true, id: target.id, title: humanizePageTarget(target) } : { ok: false, error: '关闭页面失败，请稍后重试' };
+}
+
+export async function closeIdleExternalFromList(
+  port: number | null,
+  targets: CdpTarget[]
+): Promise<{ ok: boolean; closedCount: number; closedTitles: string[]; error?: string }> {
+  if (!port) return { ok: false, closedCount: 0, closedTitles: [], error: '未连接调试通道' };
+  const candidates = targets.filter(t => isClosableWebviewTarget(t) && !isLocalPreviewTarget(t));
+  const closedTitles: string[] = [];
+  for (const t of candidates) if (await closeCdpTarget(port, t)) closedTitles.push(humanizePageTarget(t));
+  return { ok: true, closedCount: closedTitles.length, closedTitles };
 }
 
 export function humanizePageTarget(target: { title?: string; url?: string } = {}): string {

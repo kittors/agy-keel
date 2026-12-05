@@ -32,6 +32,21 @@ export async function handleMemoryAndSpotlightRoutes(ctx: RouteContext): Promise
     return true;
   }
 
+  if (method === 'POST' && url.pathname === '/api/memory/close-page') {
+    const body = await readJsonBody(req);
+    const memMod = ctx.getMemoryGuard();
+    const out = memMod ? await memMod.closeWebviewPage(String(body.targetId || '')) : { ok: false, error: '模块未启用' };
+    sendJson(res, out.ok ? 200 : 400, out);
+    return true;
+  }
+
+  if (method === 'POST' && url.pathname === '/api/memory/close-idle-pages') {
+    const memMod = ctx.getMemoryGuard();
+    const out = memMod ? await memMod.closeIdleWebviewPages() : { ok: false, closedCount: 0, closedTitles: [], error: '模块未启用' };
+    sendJson(res, out.ok ? 200 : 400, out);
+    return true;
+  }
+
   if (method === 'POST' && url.pathname === '/api/memory/maintain') {
     const memMod = ctx.getMemoryGuard();
     sendJson(res, 200, memMod ? await memMod.runMaintenance({ manual: true }) : { ok: false });

@@ -1,7 +1,16 @@
 export function renderAuxDatePickerCss(): string {
   return `
-      /* 顶部筛选栏与自定义日期按钮 */
-      .keel-filter-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+      /* 顶部筛选栏与自定义日期按钮（宽屏单行，窄屏确定性双行，切换时间零跳动） */
+      .keel-filter-row { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; min-width: 0; }
+      .keel-filter-picks { display: inline-flex; align-items: center; gap: 8px; flex: none; min-width: 0; }
+      .keel-filter-meta { display: inline-flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
+      .keel-dd-lbl { max-width: 124px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      @media (max-width: 680px) {
+        .keel-filter-row.has-meta { flex-direction: column; align-items: stretch; gap: 6px; }
+        .keel-filter-row.has-meta .keel-filter-picks { width: 100%; }
+        .keel-filter-row.has-meta .keel-filter-meta { width: 100%; justify-content: space-between; }
+        .keel-filter-row.has-meta .keel-date-btn { height: 24px; padding: 0 6px 0 2px; }
+      }
       .keel-date-btn {
         all: unset; box-sizing: border-box;
         display: inline-flex; align-items: center; height: 28px; padding: 0 9px; border-radius: var(--sn-r-full);

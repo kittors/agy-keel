@@ -77,6 +77,7 @@ export interface ComposerConfig {
 
 export interface WorkspaceUxConfig {
   compactLayout: boolean;
+  longChatRenderTrim: boolean;
   taskbarUnreadBadge: boolean;
   keepTurnOutline: boolean;
   keepOverviewOpen: boolean;

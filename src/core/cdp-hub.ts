@@ -1,24 +1,14 @@
 import {
-  buildPluginSidecarBaseUrl,
-  classifyPageTarget,
-  humanizePageTarget,
-  isHubPageTarget,
-  listCdpTargets,
-  probeCdpTargets,
-  readDevToolsPort,
-  withCdpSession
+  buildPluginSidecarBaseUrl, classifyPageTarget, closeIdleExternalFromList, closeWebviewFromList,
+  humanizePageTarget, isClosableWebviewTarget, isHubPageTarget, isLocalPreviewTarget,
+  listCdpTargets, probeCdpTargets, readDevToolsPort, withCdpSession
 } from './cdp-protocol.ts';
 import type { LiveQuotaInput } from '../modules/telemetry/query-quota.ts';
 import { resolveDevToolsPortFile } from './paths.ts';
 
 export {
-  buildPluginSidecarBaseUrl,
-  classifyPageTarget,
-  humanizePageTarget,
-  isHubPageTarget,
-  listCdpTargets,
-  readDevToolsPort,
-  withCdpSession
+  buildPluginSidecarBaseUrl, classifyPageTarget, humanizePageTarget,
+  isHubPageTarget, listCdpTargets, readDevToolsPort, withCdpSession
 };
 
 function toMb(bytes: unknown): number {
@@ -170,6 +160,8 @@ export function createSharedCdpHub({
           displayTitle: humanizePageTarget(target),
           url: String(target.url || ''),
           kind: classifyPageTarget(target),
+          closable: isClosableWebviewTarget(target),
+          isLocalPreview: isLocalPreviewTarget(target),
           jsHeapUsedMb: usedMb,
           jsHeapTotalMb: totalMb,
           domNodes,
@@ -382,6 +374,14 @@ export function createSharedCdpHub({
     inspectRendererHeaps,
     inspectUserQuota,
     triggerGentleGc,
+    closeWebviewTarget: async ({ targetId }: { targetId?: string | null } = {}) => {
+      const { available, port, targets } = await listPages();
+      return available ? closeWebviewFromList(port, targets, targetId) : { ok: false, error: '未连接调试通道' };
+    },
+    closeIdleExternalWebviews: async () => {
+      const { available, port, targets } = await listPages();
+      return available ? closeIdleExternalFromList(port, targets) : { ok: false, closedCount: 0, closedTitles: [] as string[], error: '未连接调试通道' };
+    },
     syncClientBundle,
     startSyncLoop,
     stopSyncLoop,

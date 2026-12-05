@@ -101,6 +101,7 @@ export const DEFAULT_CONFIG: KeelConfig = Object.freeze({
   }),
   ux: Object.freeze({
     compactLayout: true,
+    longChatRenderTrim: true,
     taskbarUnreadBadge: true,
     keepTurnOutline: true,
     keepOverviewOpen: true,

@@ -31,6 +31,7 @@ import { runSafeMemoryRelief } from './relieve.ts';
 import {
   archiveIdleBrainPngs,
   archiveStaleCliDbs,
+  cleanIdleTempMedia,
   cleanOldSpills,
   cleanOrphanSidecars,
   ensureLauncherMemLimit,
@@ -222,6 +223,11 @@ export function createMemoryGuardModule({
       result.archivedCliDbs = moved;
       if (moved.length > 0) appendAlert('HEAL', `无损归档 ${moved.length} 个陈旧 CLI 数据库`);
     }
+    if (!fast && (manual || mem.autoArchiveIdleBrainPngs)) {
+      const cleanedMedia = cleanIdleTempMedia(archivePaths, mem);
+      result.tempMediaCleaned = cleanedMedia;
+      if (cleanedMedia.filesRemoved > 0) appendAlert('HEAL', `清理闲置临时媒体 ${cleanedMedia.filesRemoved} 项 (${cleanedMedia.freedMb} MB)`);
+    }
     if (manual || mem.autoCleanupOldSpills) result.spillsRemoved = cleanOldSpills(SPILLS_DIR, mem);
     if (manual || mem.autoHealLauncherMemLimit) {
       const g = inspectLauncherGuard(launcherPaths, mem);
@@ -296,6 +302,16 @@ export function createMemoryGuardModule({
     async triggerGc(targetId: string | null = null) {
       const res = cdpHub ? await cdpHub.triggerGentleGc({ targetId }) : { ok: false, reason: 'cdp_unavailable' };
       if (res.ok && 'reclaimedMb' in res) appendAlert('ACTION', `温和释放渲染器 V8 堆内存 ${res.reclaimedMb} MB (${res.pagesProcessed} 页)`);
+      return res;
+    },
+    async closeWebviewPage(targetId: string) {
+      const res = cdpHub ? await cdpHub.closeWebviewTarget({ targetId }) : { ok: false, error: '未连接调试通道' };
+      if (res.ok && 'title' in res) appendAlert('ACTION', `关闭闲置预览页：${res.title}`);
+      return res;
+    },
+    async closeIdleWebviewPages() {
+      const res = cdpHub ? await cdpHub.closeIdleExternalWebviews() : { ok: false, closedCount: 0, closedTitles: [] as string[], error: '未连接调试通道' };
+      if (res.ok && res.closedCount > 0) appendAlert('ACTION', `清理 ${res.closedCount} 个闲置外部预览页`);
       return res;
     },
     getHotspots() {

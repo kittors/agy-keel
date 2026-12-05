@@ -14,12 +14,15 @@ interface PngEntry {
   mtimeMs: number;
 }
 
+const MEDIA_EXT_RE = /\.(?:png|jpe?g|webp)$/i;
+const TEMP_MEDIA_DIRS = ['.tempmediaStorage', 'browser_sandbox'];
+
 function walkPngFiles(dirPath: string, rootDir = dirPath, out: PngEntry[] = []): PngEntry[] {
   if (!existsSync(dirPath)) return out;
   for (const entry of readdirSync(dirPath, { withFileTypes: true })) {
     const full = join(dirPath, entry.name);
     if (entry.isDirectory()) walkPngFiles(full, rootDir, out);
-    else if (entry.isFile() && entry.name.toLowerCase().endsWith('.png')) {
+    else if (entry.isFile() && MEDIA_EXT_RE.test(entry.name)) {
       try {
         const st = statSync(full);
         out.push({ full, rel: relative(rootDir, full), size: st.size, mtimeMs: st.mtimeMs });
@@ -89,19 +92,20 @@ export function scanFdHotspots(
       const convDir = join(brainDir, entry.name);
       try {
         const pngs = walkPngFiles(convDir);
-        if (pngs.length < Math.min(pngThreshold, 40)) continue;
+        const totalMb = Number((pngs.reduce((s, p) => s + p.size, 0) / (1024 * 1024)).toFixed(1));
+        if (pngs.length < Math.min(pngThreshold, 25) && totalMb < 10) continue;
         const st = statSync(convDir);
         const lastAct = getConversationLastActivityMs({ brainDir, conversationsDir }, entry.name);
         const latestMtime = Math.max(st.mtimeMs, lastAct, ...pngs.map(p => p.mtimeMs));
         const idleHours = Number(((nowMs - latestMtime) / 3600000).toFixed(1));
-        const totalMb = Number((pngs.reduce((s, p) => s + p.size, 0) / (1024 * 1024)).toFixed(1));
+        const meetsThreshold = pngs.length >= pngThreshold || totalMb >= 15;
         brainHotspots.push({
           conversationId: entry.name,
           pngCount: pngs.length,
           sizeMb: totalMb,
           idleHours,
-          meetsThreshold: pngs.length >= pngThreshold,
-          eligible: pngs.length >= pngThreshold && (nowMs - latestMtime) >= idleMs
+          meetsThreshold,
+          eligible: meetsThreshold && (nowMs - latestMtime) >= idleMs
         });
       } catch {}
     }
@@ -312,4 +316,37 @@ export function cleanOldSpills(spillsDir: string | undefined, memCfg: Partial<Me
     }
   } catch {}
   return removed;
+}
+
+export function cleanIdleTempMedia(
+  { brainDir, conversationsDir }: ArchivePaths,
+  memCfg: Partial<MemoryGuardConfig> = {},
+  nowMs = Date.now()
+): { filesRemoved: number; freedMb: number; conversationsTouched: number } {
+  if (!brainDir || !existsSync(brainDir)) return { filesRemoved: 0, freedMb: 0, conversationsTouched: 0 };
+  const idleMs = Math.max(2, Number(memCfg.brainIdleHours || 6)) * 3600 * 1000;
+  let filesRemoved = 0;
+  let freedBytes = 0;
+  let conversationsTouched = 0;
+  try {
+    for (const entry of readdirSync(brainDir, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !VALID_ID_RE.test(entry.name)) continue;
+      const convDir = join(brainDir, entry.name);
+      const lastAct = getConversationLastActivityMs({ brainDir, conversationsDir }, entry.name);
+      if (lastAct > 0 && (nowMs - lastAct) < idleMs) continue;
+      let convRemoved = 0;
+      for (const sub of TEMP_MEDIA_DIRS) {
+        const subDir = join(convDir, sub);
+        if (!existsSync(subDir)) continue;
+        const files = walkPngFiles(subDir);
+        for (const f of files) {
+          if ((nowMs - f.mtimeMs) < idleMs) continue;
+          try { unlinkSync(f.full); filesRemoved++; convRemoved++; freedBytes += f.size; } catch {}
+        }
+        try { pruneEmptyDirs(subDir, convDir); } catch {}
+      }
+      if (convRemoved > 0) conversationsTouched++;
+    }
+  } catch {}
+  return { filesRemoved, freedMb: Number((freedBytes / (1024 * 1024)).toFixed(1)), conversationsTouched };
 }

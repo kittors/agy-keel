@@ -304,7 +304,7 @@ export function renderAuxClientBootstrapScript(): string {
     '    const r = await runButtonAction(btnHeal, async function () {',
     '      const res = await api("/api/memory/maintain", { method: "POST", body: "{}" });',
     '      void poll(true);',
-    '      const cleaned = ((res.orphansCleaned && res.orphansCleaned.length) || 0) + ((res.archivedBrains && res.archivedBrains.length) || 0) + ((res.archivedCliDbs && res.archivedCliDbs.length) || 0);',
+    '      const cleaned = ((res.orphansCleaned && res.orphansCleaned.length) || 0) + ((res.archivedBrains && res.archivedBrains.length) || 0) + ((res.archivedCliDbs && res.archivedCliDbs.length) || 0) + ((res.tempMediaCleaned && res.tempMediaCleaned.filesRemoved) || 0);',
     '      return cleaned > 0 ? ("已整理 " + cleaned + NBSP + "项") : "空间很干净";',
     '    });',
     '    if (!r.ok && !r.skipped) showToast(r.error || "体检执行失败", "err");',

@@ -148,6 +148,7 @@ export function normalizeConfig(raw: unknown = {}): KeelConfig {
     },
     ux: {
       compactLayout: asBool(ux.compactLayout, DEFAULT_CONFIG.ux.compactLayout),
+      longChatRenderTrim: asBool(ux.longChatRenderTrim, DEFAULT_CONFIG.ux.longChatRenderTrim),
       taskbarUnreadBadge: asBool(ux.taskbarUnreadBadge, DEFAULT_CONFIG.ux.taskbarUnreadBadge),
       keepTurnOutline: asBool(ux.keepTurnOutline, DEFAULT_CONFIG.ux.keepTurnOutline),
       keepOverviewOpen: asBool(ux.keepOverviewOpen, DEFAULT_CONFIG.ux.keepOverviewOpen),

@@ -51,16 +51,20 @@ export function evaluateHealth(
     const cfgLimitMb = parseLimitMb(memCfg.gomemlimit || '3072MiB');
     const growth = Number(snap.growth_mb_per_hour);
     const isFalling = Number.isFinite(growth) && growth <= 0;
+    const isSteady = !Number.isFinite(growth) || growth <= 120;
     const withinActiveLimitAndCooling = activeLimitMb > 0
       && ls.mem_mb < activeLimitMb * 0.85
       && (isFalling || ls.mem_mb < activeLimitMb * 0.72);
+    // GOMEMLIMIT 为 Go 堆软上限，稳态叠加 SQLite 缓存与压缩页略超 10~15% 属限额正常工作区间，避免假红误报
+    const effLsWarn = activeLimitMb > 0 && isSteady ? Math.max(lsMemWarn, Math.round(activeLimitMb * 1.15)) : lsMemWarn;
+    const effLsCrit = activeLimitMb > 0 && isSteady ? Math.max(lsMemCrit, Math.round(activeLimitMb * 1.45)) : lsMemCrit;
     const limitMismatchHint = activeLimitMb > 0 && cfgLimitMb > 0 && activeLimitMb !== cfgLimitMb
       ? ` 当前进程沿用上次启动的 ${(activeLimitMb / 1024).toFixed(1).replace(/\.0$/, '')} GB 上限，新限额 ${(cfgLimitMb / 1024).toFixed(1).replace(/\.0$/, '')} GB 将在下次空闲重启生效。`
       : (!ls.has_gomemlimit ? ' 当前核心引擎未注入启动器内存上限（Go 进程无法由外部强制 GC），建议前往设置配置上限；一键瘦身仅温和回收页面堆与高占插件。' : '');
-    if (ls.mem_mb >= lsMemCrit) {
-      addAlert('critical', `核心引擎内存过高（${Math.round(ls.mem_mb)} MB）`, `已超过 ${lsMemCrit} MB 高危线。可快速回收页面堆、孤儿与高占插件（不断会话）。${limitMismatchHint}`, '一键瘦身', 'relieve', { actionType: 'relieve', actionPart: 'ls' });
-    } else if (ls.mem_mb >= lsMemWarn && !withinActiveLimitAndCooling) {
-      addAlert('warn', `核心引擎内存偏高（${Math.round(ls.mem_mb)} MB）`, `已超过 ${lsMemWarn} MB 预警线。可快速回收页面堆与空闲缓存（不断会话）。${limitMismatchHint}`, '一键瘦身', 'relieve', { actionType: 'relieve', actionPart: 'ls' });
+    if (ls.mem_mb >= effLsCrit) {
+      addAlert('critical', `核心引擎内存过高（${Math.round(ls.mem_mb)} MB）`, `已超过 ${effLsCrit} MB 高危线。可快速回收页面堆、孤儿与高占插件（不断会话）。${limitMismatchHint}`, '一键瘦身', 'relieve', { actionType: 'relieve', actionPart: 'ls' });
+    } else if (ls.mem_mb >= effLsWarn && !withinActiveLimitAndCooling) {
+      addAlert('warn', `核心引擎内存偏高（${Math.round(ls.mem_mb)} MB）`, `已超过 ${effLsWarn} MB 预警线。可快速回收页面堆与空闲缓存（不断会话）。${limitMismatchHint}`, '一键瘦身', 'relieve', { actionType: 'relieve', actionPart: 'ls' });
     }
     if (ls.total_fds >= lsFdsCrit) {
       addAlert('critical', `引擎文件打开数接近上限（${ls.total_fds} / 10,240）`, '已打开文件数逼近系统上限，容易引发保存失败或断连，建议立即归档闲置会话。', '立即归档', 'maintain', { actionType: 'maintain' });
