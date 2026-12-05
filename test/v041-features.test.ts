@@ -4,9 +4,17 @@ import { createServer } from 'node:http';
 import test from 'node:test';
 import { extractPathFromText, normalizeRawPath } from '../src/client/ux/file-menu.ts';
 import {
+  computeTargetDimensions,
+  resolveImageCompressPlan,
+  shouldCompressImageFile
+} from '../src/client/ux/image-compress.ts';
+import {
   formatFileLinkSnippet,
   inferTextPasteExt,
-  shouldCollapseFileToLink
+  isEphemeralSandboxPath,
+  isImageLikeFile,
+  shouldCollapseFileToLink,
+  shouldCollapseImageBatchToPaths
 } from '../src/client/ux/input-helpers.ts';
 import { normalizeConfig } from '../src/core/config.ts';
 import { extractSessionTasks } from '../src/modules/memory-guard/session-tasks.ts';
@@ -67,22 +75,55 @@ test('long text extension inference, video/xlsx/oversize file classification, an
   assert.deepEqual(shouldCollapseFileToLink({ name: 'export.csv', type: 'text/csv', size: 12_000 }), { collapse: true, reason: 'document' });
   assert.deepEqual(shouldCollapseFileToLink({ name: 'spec.pdf', type: 'application/pdf', size: 80_000 }), { collapse: true, reason: 'document' });
   assert.deepEqual(shouldCollapseFileToLink({ name: 'bundle.zip', type: 'application/zip', size: 120_000 }), { collapse: true, reason: 'archive' });
-  assert.deepEqual(shouldCollapseFileToLink({ name: 'huge.png', type: 'image/png', size: 4_500_000 }, 2 * 1024 * 1024), { collapse: true, reason: 'oversize' });
+  // 任意体积的高清图片（如微信 6.2 MB 原图）均必须放行原生上传，绝不误压成文件链接
+  assert.equal(isImageLikeFile({ name: 'de93f0f12200da571353f88b132eec18.jpg', type: 'image/jpeg' }), true);
+  assert.deepEqual(shouldCollapseFileToLink({ name: 'de93f0f12200da571353f88b132eec18.jpg', type: 'image/jpeg', size: 6_500_000 }, 2 * 1024 * 1024), { collapse: false, reason: 'keep' });
+  assert.deepEqual(shouldCollapseFileToLink({ name: 'huge.png', type: 'image/png', size: 12_000_000 }, 2 * 1024 * 1024), { collapse: false, reason: 'keep' });
+  assert.deepEqual(shouldCollapseFileToLink({ name: 'photo.heic', type: '', size: 8_000_000 }, 2 * 1024 * 1024), { collapse: false, reason: 'keep' });
+  assert.deepEqual(shouldCollapseFileToLink({ name: 'dump.dat', type: 'application/octet-stream', size: 4_500_000 }, 2 * 1024 * 1024), { collapse: true, reason: 'oversize' });
   assert.deepEqual(shouldCollapseFileToLink({ name: 'shot.png', type: 'image/png', size: 180_000 }, 2 * 1024 * 1024), { collapse: false, reason: 'keep' });
+
+  // 批量图片超 9 张自动输出绝对路径：默认关闭不拦截，开启后 >9 张（10 张起）才触发
+  const nineImgs = Array.from({ length: 9 }, (_, i) => ({ name: `img-${i}.jpg`, type: 'image/jpeg' }));
+  const tenImgs = Array.from({ length: 10 }, (_, i) => ({ name: `img-${i}.jpg`, type: 'image/jpeg' }));
+  assert.equal(shouldCollapseImageBatchToPaths(tenImgs, false, 9), false);
+  assert.equal(shouldCollapseImageBatchToPaths(nineImgs, true, 9), false);
+  assert.equal(shouldCollapseImageBatchToPaths(tenImgs, true, 9), true);
 
   assert.equal(
     formatFileLinkSnippet('/Users/kittors/Downloads/Q4 报表 (终版).xlsx'),
-    '[Q4 报表 (终版).xlsx](file:///Users/kittors/Downloads/Q4%20%E6%8A%A5%E8%A1%A8%20(%E7%BB%88%E7%89%88).xlsx)'
+    '/Users/kittors/Downloads/Q4 报表 (终版).xlsx'
   );
   assert.equal(
     formatFileLinkSnippet('/Users/kittors/Movies/demo.mp4'),
-    '[demo.mp4](file:///Users/kittors/Movies/demo.mp4)'
+    '/Users/kittors/Movies/demo.mp4'
   );
+  assert.equal(
+    isEphemeralSandboxPath('/Users/kittors/Library/Containers/com.tencent.xinWeChat/Data/Documents/xwechat_files/wxid_1/temp/RWTemp/2026-12/a.jpg'),
+    true
+  );
+  assert.equal(isEphemeralSandboxPath('/Users/kittors/Downloads/report.xlsx'), false);
 
   const cfg = normalizeConfig({});
   assert.equal(cfg.ux.pasteCollapse, true);
   assert.equal(cfg.ux.fileLinkPaste, true);
   assert.equal(cfg.ux.fileLinkMaxMb, 2);
+  assert.equal(cfg.ux.imageBatchToPath, false);
+  assert.equal(cfg.ux.imageBatchThreshold, 9);
+  assert.equal(cfg.ux.imageCompress, true);
+  assert.equal(cfg.ux.imageCompressQuality, 85);
+
+  // 图片高清压缩计划、尺寸缩放（不放大）与触发门槛校验
+  assert.deepEqual(resolveImageCompressPlan(92), { qualityPct: 92, quality: 0.92, maxEdge: 2560, minBytes: 1024 * 1024 });
+  assert.deepEqual(resolveImageCompressPlan(85), { qualityPct: 85, quality: 0.85, maxEdge: 2048, minBytes: 1024 * 1024 });
+  assert.deepEqual(resolveImageCompressPlan(65), { qualityPct: 65, quality: 0.65, maxEdge: 1280, minBytes: 1024 * 1024 });
+  assert.deepEqual(computeTargetDimensions(4032, 3024, 2048), { width: 2048, height: 1536, scaled: true });
+  assert.deepEqual(computeTargetDimensions(1440, 900, 2048), { width: 1440, height: 900, scaled: false });
+  assert.equal(shouldCompressImageFile({ name: 'wechat.jpg', type: 'image/jpeg', size: 6_200_000 }, { enabled: true }), true);
+  assert.equal(shouldCompressImageFile({ name: 'wechat.jpg', type: 'image/jpeg', size: 6_200_000 }, { enabled: false }), false);
+  assert.equal(shouldCompressImageFile({ name: 'small.png', type: 'image/png', size: 420_000 }, { enabled: true }), false);
+  assert.equal(shouldCompressImageFile({ name: 'anim.gif', type: 'image/gif', size: 4_000_000 }, { enabled: true }), false);
+  assert.equal(shouldCompressImageFile({ name: 'logo.svg', type: 'image/svg+xml', size: 2_000_000 }, { enabled: true }), false);
 
   const inputSlice = buildRemoteClientSlice('ux-input');
   assert.ok(inputSlice && inputSlice.bytes > 500 && inputSlice.bytes < 32 * 1024);
@@ -186,6 +227,10 @@ test('Settings view prominently showcases GitHub official logo, repository URL, 
   assert.ok(html.includes('data-copy-gh'));
   assert.ok(html.includes('ux.fileLinkPaste'));
   assert.ok(html.includes('ux.fileLinkMaxMb'));
+  assert.ok(html.includes('ux.imageBatchToPath'));
+  assert.ok(html.includes('ux.imageBatchThreshold'));
+  assert.ok(html.includes('ux.imageCompress'));
+  assert.ok(html.includes('ux.imageCompressQuality'));
 
   const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]);
   assert.ok(scripts.length >= 1);

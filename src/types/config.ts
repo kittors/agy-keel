@@ -96,6 +96,10 @@ export interface WorkspaceUxConfig {
   pasteCollapseThreshold: number;
   fileLinkPaste: boolean;
   fileLinkMaxMb: number;
+  imageBatchToPath: boolean;
+  imageBatchThreshold: number;
+  imageCompress: boolean;
+  imageCompressQuality: number;
   sessionFullTextSearch: boolean;
   thinkingTranslate: boolean;
   translateMode: TranslateMode;
