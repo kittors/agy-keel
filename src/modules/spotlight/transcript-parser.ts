@@ -141,9 +141,10 @@ interface RawStep {
 function deleteBgTask(state: TranscriptState, tid: string): void {
   if (!tid) return;
   state.activeBgTasks.delete(tid);
-  for (const k of [...state.activeBgTasks.keys()]) {
-    if (k === tid || k.endsWith(`/${tid}`)) state.activeBgTasks.delete(k);
-  }
+  for (const k of [...state.activeBgTasks.keys()]) if (k === tid || k.endsWith(`/${tid}`)) state.activeBgTasks.delete(k);
+}
+function clearTimerBgTasks(state: TranscriptState): void {
+  for (const [tid, meta] of state.activeBgTasks.entries()) if (meta?.desc && /^(?:Timer|Cron)\s*:/i.test(meta.desc)) state.activeBgTasks.delete(tid);
 }
 
 function trackBackgroundLifecycle(
@@ -222,6 +223,7 @@ function trackBackgroundLifecycle(
     }
     const subEnd = content.match(SUBAGENT_END_RE)?.[1]?.trim();
     if (subEnd) state.activeSubagents.delete(subEnd);
+    clearTimerBgTasks(state);
   }
 }
 
@@ -338,6 +340,8 @@ function applyStep(state: TranscriptState, step: RawStep, { fallbackMs, lang }: 
     if (step.status === 'DONE' || (!calls.length && preview)) {
       turn.status = 'complete';
       turn.completedAtMs = stepCreatedMs ?? fallbackMs;
+      turn.lastStage = lang === 'en-US' ? 'Completed' : '已完成';
+      if (state.activeSubagents.size === 0) clearTimerBgTasks(state);
     }
   }
 }
@@ -377,21 +381,13 @@ export function readFileSliceUtf8(filePath: string, offset: number, length: numb
   }
 }
 
-export function feedFileRange(
-  state: TranscriptState,
-  filePath: string,
-  startOffset: number,
-  byteLength: number,
-  opts: { fallbackMs: number; lang: string }
-): void {
-  let cursor = startOffset;
-  let remaining = byteLength;
+export function feedFileRange(state: TranscriptState, filePath: string, startOffset: number, byteLength: number, opts: { fallbackMs: number; lang: string }): void {
+  let cursor = startOffset, remaining = byteLength;
   while (remaining > 0) {
-    const size = Math.min(remaining, CHUNK_READ_SIZE);
-    const chunk = readFileSliceUtf8(filePath, cursor, size);
+    const chunk = readFileSliceUtf8(filePath, cursor, Math.min(remaining, CHUNK_READ_SIZE));
     if (!chunk) break;
     feedChunk(state, chunk, opts);
-    cursor += size;
-    remaining -= size;
+    cursor += Math.min(remaining, CHUNK_READ_SIZE);
+    remaining -= Math.min(remaining, CHUNK_READ_SIZE);
   }
 }

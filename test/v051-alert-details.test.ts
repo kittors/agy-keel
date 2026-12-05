@@ -49,7 +49,8 @@ test('evaluateHealth enriches FD alert with handle breakdown, top hotspot titles
   assert.equal(res.status, 'WARN');
   const alert = res.alert_details[0];
   assert.ok(alert);
-  assert.equal(alert.actionType, 'maintain');
+  assert.equal(alert.actionType, 'restart-app');
+  assert.equal(alert.actionLabel, '重启应用释放');
   assert.ok(alert.detail.includes('2 个闲置高图会话'));
   assert.ok(alert.detail.includes('3 个陈旧 CLI 库'));
 
@@ -59,18 +60,18 @@ test('evaluateHealth enriches FD alert with handle breakdown, top hotspot titles
   assert.equal(metricMap.get('记录库'), '1,067');
   assert.equal(metricMap.get('CLI 库'), '42');
   assert.equal(metricMap.get('其他连接/管道'), '564');
-  assert.ok(String(metricMap.get('可无损归档') || '').includes('2 会话'));
+  assert.ok(String(metricMap.get('可归档省磁盘') || '').includes('2 会话'));
 
   assert.equal(alert.items?.length, 3);
   assert.equal(alert.items?.[0]?.title, '合肥地图标牌修改');
   assert.ok(alert.items?.[0]?.meta.includes('1,842 张'));
   assert.ok(alert.items?.[0]?.sub?.includes('quantum'));
-  assert.ok(alert.items?.[0]?.sub?.includes('可无损归档'));
+  assert.ok(alert.items?.[0]?.sub?.includes('可归档省磁盘'));
   assert.equal(alert.items?.[1]?.title, 'Antigravity 内存溢出修复');
   assert.equal(alert.items?.[2]?.title, '离线沙盒排查');
   assert.ok(alert.items?.[2]?.sub?.includes('近期活跃'));
 
-  assert.equal(alert.secondaryAction?.label, '全部热点');
+  assert.equal(alert.secondaryAction?.label, '归档省磁盘');
   assert.equal(alert.secondaryAction?.actionType, 'settings');
   assert.equal(alert.secondaryAction?.actionCat, 'memory');
 });
@@ -201,5 +202,5 @@ test('evaluateHealth honors full eligibleBrainMb / eligibleBrainPngCount summary
   );
   const alert = res.alert_details[0];
   assert.ok(alert?.detail.includes('64 张 · 58 MB'));
-  assert.ok(alert?.metrics?.some(m => m.label === '可无损归档' && m.value === '2 会话 · 58 MB'));
+  assert.ok(alert?.metrics?.some(m => m.label === '可归档省磁盘' && m.value === '2 会话 · 58 MB'));
 });

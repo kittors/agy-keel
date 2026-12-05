@@ -10,18 +10,39 @@ import {
 export const VALID_CONV_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{3,127}$/;
 const BG_TASK_ACTIVE_WINDOW_MS = 2 * 60 * 60 * 1000;
 const BG_TASK_NO_LOG_GRACE_MS = 15_000;
-const BG_TASK_IDLE_MAX_STALE_MS = 15 * 60 * 1000;
+const BG_TASK_EMPTY_LOG_IDLE_GRACE_MS = 45_000;
+const BG_TASK_IDLE_MAX_STALE_MS = 3 * 60 * 1000;
 const STALE_RUNNING_FALLBACK_MS = 25 * 60 * 1000;
 const SUBAGENT_NO_LOG_GRACE_MS = 15_000;
 export const COMPLETED_RETENTION_MS = 15 * 60 * 1000;
+const TIMER_DESC_RE = /^(?:Timer|Cron)\s*:/i;
 
-function getTaskLogMtimeMs(appDataDir: string, conversationId: string, taskId: string): number | null {
+function parseTimerDescDurationMs(desc?: string): number {
+  if (!desc || !/^Timer\s*:/i.test(desc)) return 0;
+  const head = desc.slice(desc.indexOf(':') + 1).split(',')[0] || '';
+  let totalMs = 0;
+  for (const m of head.matchAll(/(\d+(?:\.\d+)?)\s*(h|hr|hrs|hour|hours|m|min|mins|s|sec|secs)\b/gi)) {
+    const val = Number(m[1]);
+    if (!Number.isFinite(val) || val <= 0) continue;
+    const unit = m[2].toLowerCase();
+    if (unit.startsWith('h')) totalMs += val * 3600 * 1000;
+    else if (unit.startsWith('m')) totalMs += val * 60 * 1000;
+    else totalMs += val * 1000;
+  }
+  return Math.round(totalMs);
+}
+
+function getTaskLogStat(appDataDir: string, conversationId: string, taskId: string): { mtimeMs: number; size: number } | null {
   if (!appDataDir || !conversationId || !taskId) return null;
   const suffix = String(taskId).split('/').pop();
   if (!suffix || !/^[a-zA-Z0-9_-]+$/.test(suffix)) return null;
   const logPath = join(appDataDir, 'brain', conversationId, '.system_generated', 'tasks', `${suffix}.log`);
-  try { return statSync(logPath).mtimeMs; }
-  catch { return null; }
+  try {
+    const st = statSync(logPath);
+    return { mtimeMs: st.mtimeMs, size: st.size };
+  } catch {
+    return null;
+  }
 }
 
 function inspectSubagentTranscript(appDataDir: string, subId: string): { exists: boolean; mtimeMs: number | null; finished: boolean } {
@@ -77,25 +98,7 @@ export function finalizeTranscriptState(
   const turn = state.currentTurn;
   const selfApiState = conversationId ? (apiMap?.get?.(conversationId)?.state?.runState || '') : '';
   const apiIdleAndTurnDone = selfApiState === 'RUN_STATE_IDLE' && turn?.status === 'complete';
-  let activeBgTaskCount = 0;
   let latestBgActivityMs = 0;
-  for (const [taskId, meta] of state.activeBgTasks.entries()) {
-    const slashIdx = taskId.indexOf('/');
-    if (slashIdx > 0 && conversationId && taskId.slice(0, slashIdx) !== conversationId) continue;
-    const logMtime = getTaskLogMtimeMs(appDataDir, conversationId, taskId);
-    const heartbeatMs = Number(meta?.lastHeartbeatMs) || 0;
-    const startedMs = Number(meta?.startedAtMs) || 0;
-    if (appDataDir && conversationId && logMtime === null) {
-      const noFreshHeartbeat = !heartbeatMs || nowMs - heartbeatMs > 2 * 60 * 1000;
-      if (startedMs > 0 && nowMs - startedMs > BG_TASK_NO_LOG_GRACE_MS && noFreshHeartbeat) continue;
-    }
-    const refMs = Math.max(Number(logMtime) || 0, heartbeatMs, startedMs);
-    const maxWindow = apiIdleAndTurnDone ? BG_TASK_IDLE_MAX_STALE_MS : BG_TASK_ACTIVE_WINDOW_MS;
-    if (refMs > 0 && nowMs - refMs <= maxWindow) {
-      activeBgTaskCount++;
-      if (refMs > latestBgActivityMs) latestBgActivityMs = refMs;
-    }
-  }
 
   let activeSubagentCount = 0;
   for (const [subId, meta] of state.activeSubagents.entries()) {
@@ -120,6 +123,35 @@ export function finalizeTranscriptState(
     if (startedMs > 0 && nowMs - startedMs <= BG_TASK_ACTIVE_WINDOW_MS) {
       activeSubagentCount++;
       if (startedMs > latestBgActivityMs) latestBgActivityMs = startedMs;
+    }
+  }
+
+  let activeBgTaskCount = 0;
+  for (const [taskId, meta] of state.activeBgTasks.entries()) {
+    const slashIdx = taskId.indexOf('/');
+    if (slashIdx > 0 && conversationId && taskId.slice(0, slashIdx) !== conversationId) continue;
+    const isTimer = Boolean(meta?.desc && TIMER_DESC_RE.test(meta.desc));
+    const startedMs = Number(meta?.startedAtMs) || 0;
+    const heartbeatMs = Number(meta?.lastHeartbeatMs) || 0;
+    if (isTimer) {
+      if (apiIdleAndTurnDone && activeSubagentCount === 0) continue;
+      const timerDurMs = parseTimerDescDurationMs(meta?.desc);
+      if (timerDurMs > 0 && startedMs > 0 && nowMs > startedMs + timerDurMs + 15_000) continue;
+    }
+    const logStat = getTaskLogStat(appDataDir, conversationId, taskId);
+    const logMtime = logStat ? logStat.mtimeMs : null;
+    if (appDataDir && conversationId && logMtime === null) {
+      const noFreshHeartbeat = !heartbeatMs || nowMs - heartbeatMs > 2 * 60 * 1000;
+      if (startedMs > 0 && nowMs - startedMs > BG_TASK_NO_LOG_GRACE_MS && noFreshHeartbeat) continue;
+    }
+    const refMs = Math.max(Number(logMtime) || 0, heartbeatMs, startedMs);
+    if (apiIdleAndTurnDone && logStat && logStat.size === 0 && refMs > 0 && nowMs - refMs > BG_TASK_EMPTY_LOG_IDLE_GRACE_MS) {
+      continue;
+    }
+    const maxWindow = apiIdleAndTurnDone ? BG_TASK_IDLE_MAX_STALE_MS : BG_TASK_ACTIVE_WINDOW_MS;
+    if (refMs > 0 && nowMs - refMs <= maxWindow) {
+      activeBgTaskCount++;
+      if (refMs > latestBgActivityMs) latestBgActivityMs = refMs;
     }
   }
 

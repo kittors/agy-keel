@@ -1,7 +1,7 @@
 import {
   buildPluginSidecarBaseUrl, classifyPageTarget, closeIdleExternalFromList, closeWebviewFromList,
   humanizePageTarget, isClosableWebviewTarget, isHubPageTarget, isLocalPreviewTarget,
-  listCdpTargets, probeCdpTargets, readDevToolsPort, withCdpSession
+  listCdpTargets, probeCdpTargets, readDevToolsPort, reloadHubPagesFromList, withCdpSession
 } from './cdp-protocol.ts';
 import type { LiveQuotaInput } from '../modules/telemetry/query-quota.ts';
 import { resolveDevToolsPortFile } from './paths.ts';
@@ -378,9 +378,13 @@ export function createSharedCdpHub({
       const { available, port, targets } = await listPages();
       return available ? closeWebviewFromList(port, targets, targetId) : { ok: false, error: '未连接调试通道' };
     },
-    closeIdleExternalWebviews: async () => {
+    closeIdleExternalWebviews: async (opts: { includeLocalPreviews?: boolean } = {}) => {
       const { available, port, targets } = await listPages();
-      return available ? closeIdleExternalFromList(port, targets) : { ok: false, closedCount: 0, closedTitles: [] as string[], error: '未连接调试通道' };
+      return available ? closeIdleExternalFromList(port, targets, opts) : { ok: false, closedCount: 0, closedTitles: [] as string[], error: '未连接调试通道' };
+    },
+    reloadHubPages: async () => {
+      const { available, port, targets } = await listPages();
+      return available ? reloadHubPagesFromList(port, targets) : { ok: false, reloadedCount: 0, titles: [] as string[], error: '未连接调试通道' };
     },
     syncClientBundle,
     startSyncLoop,

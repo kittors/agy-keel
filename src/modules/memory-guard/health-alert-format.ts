@@ -76,6 +76,9 @@ export function buildLsMemMetrics(
     { label: '物理 RSS', value: fmtAlertMb(ls.rss_mb) }
   ];
   if ((ls.cmprs_mb || 0) >= 8) metrics.push({ label: '压缩内存', value: fmtAlertMb(ls.cmprs_mb) });
+  if ((ls.open_conv_db_count || 0) >= 10) {
+    metrics.push({ label: '常驻库', value: `${ls.open_conv_db_count} 个`, tone: (ls.open_conv_db_count || 0) >= 100 ? 'warn' : undefined });
+  }
   metrics.push({
     label: '启动上限',
     value: activeLimitMb > 0 ? `${(activeLimitMb / 1024).toFixed(1).replace(/\.0$/, '')} GB` : '未配置',
@@ -102,32 +105,36 @@ export function buildFdAlertPayload(
 ): { detail: string; extra: Partial<HealthAlertDetail> } {
   const brainFds = ls.brain_fds || 0;
   const convDbFds = ls.conv_db_fds || 0;
+  const openDbCount = ls.open_conv_db_count || 0;
   const cliFds = ls.cli_conv_fds || 0;
   const otherFds = Math.max(0, ls.total_fds - brainFds - convDbFds - cliFds);
   const metrics: HealthAlertMetric[] = [
     { label: '总打开数', value: `${fmtAlertInt(ls.total_fds)} / 10,240`, tone: isCrit ? 'crit' : 'warn' },
     { label: '会话目录', value: fmtAlertInt(brainFds), tone: brainFds >= 1200 ? 'warn' : undefined },
-    { label: '记录库', value: fmtAlertInt(convDbFds), tone: convDbFds >= 800 ? 'warn' : undefined }
+    { label: '记录库', value: openDbCount > 0 ? `${fmtAlertInt(convDbFds)} (${openDbCount}库)` : fmtAlertInt(convDbFds), tone: convDbFds >= 800 ? 'warn' : undefined }
   ];
   if (cliFds > 0) metrics.push({ label: 'CLI 库', value: fmtAlertInt(cliFds) });
   metrics.push({ label: '其他连接/管道', value: fmtAlertInt(otherFds) });
 
+  const dbSummary = openDbCount > 0 ? `（含 ${openDbCount} 个常驻历史库与 ${fmtAlertInt(brainFds)} 个目录句柄）` : '';
   let detail = isCrit
-    ? '已打开文件数逼近系统上限，容易引发保存失败或断连，建议立即归档闲置会话。'
-    : '历史会话与记录库打开较多，可直接执行无损归档降低打开数。';
+    ? `核心引擎已打开 ${fmtAlertInt(ls.total_fds)} 个句柄逼近系统上限${dbSummary}，重启应用才能彻底清空已泄漏句柄。`
+    : `核心引擎持有 ${fmtAlertInt(ls.total_fds)} 个句柄${dbSummary}；磁盘归档仅省硬盘空间，重启应用才能真正释放已打开句柄。`;
   const items: HealthAlertSubItem[] = [];
+  let hasArchivable = false;
 
   if (hotspots) {
     const eligibleList = hotspots.brainHotspots.filter(h => h.eligible);
     const eligibleMb = hotspots.eligibleBrainMb ?? eligibleList.reduce((sum, h) => sum + h.sizeMb, 0);
     const eligiblePngs = hotspots.eligibleBrainPngCount ?? eligibleList.reduce((sum, h) => sum + h.pngCount, 0);
+    hasArchivable = hotspots.eligibleBrainCount > 0 || hotspots.staleCliDbsCount > 0;
     if (hotspots.eligibleBrainCount > 0) {
-      metrics.push({ label: '可无损归档', value: `${hotspots.eligibleBrainCount} 会话 · ${fmtAlertMb(eligibleMb)}`, tone: 'ok' });
+      metrics.push({ label: '可归档省磁盘', value: `${hotspots.eligibleBrainCount} 会话 · ${fmtAlertMb(eligibleMb)}`, tone: 'ok' });
     }
     if (hotspots.staleCliDbsCount > 0) {
       metrics.push({ label: '陈旧 CLI 库', value: `${hotspots.staleCliDbsCount} 个 · ${fmtAlertMb(hotspots.staleCliDbsMb)}`, tone: 'ok' });
     }
-    if (hotspots.eligibleBrainCount > 0 || hotspots.staleCliDbsCount > 0) {
+    if (hasArchivable) {
       const parts: string[] = [];
       if (hotspots.eligibleBrainCount > 0) {
         parts.push(`${hotspots.eligibleBrainCount} 个闲置高图会话（${fmtAlertInt(eligiblePngs)} 张 · ${fmtAlertMb(eligibleMb)}）`);
@@ -135,9 +142,9 @@ export function buildFdAlertPayload(
       if (hotspots.staleCliDbsCount > 0) {
         parts.push(`${hotspots.staleCliDbsCount} 个陈旧 CLI 库（${fmtAlertMb(hotspots.staleCliDbsMb)}）`);
       }
-      detail = `当前打开句柄已达预警线（${fmtAlertInt(lsFdsWarn)}）。已检出 ${parts.join('与 ')}，可直接无损归档降低句柄压力。`;
+      detail = `当前打开句柄已达预警线（${fmtAlertInt(lsFdsWarn)}）${dbSummary}，重启应用可立即清空已泄漏句柄；另检出 ${parts.join('与 ')} 可前往设置归档省磁盘。`;
     } else {
-      detail = `当前打开句柄已达预警线（${fmtAlertInt(lsFdsWarn)}），主要分布在会话目录与记录库；暂未发现满足自动归档条件的闲置大图会话，可前往设置页按需手动归档。`;
+      detail = `当前打开句柄已达预警线（${fmtAlertInt(lsFdsWarn)}）${dbSummary}；磁盘归档无法关闭进程已持有句柄，空闲时重启应用即可彻底归零。`;
     }
     const ranked = [...hotspots.brainHotspots].sort((a, b) => {
       if (a.eligible !== b.eligible) return a.eligible ? -1 : 1;
@@ -145,7 +152,7 @@ export function buildFdAlertPayload(
     });
     for (const h of ranked.slice(0, 3)) {
       const { title, projectName } = resolveConvLabel(h.conversationId, convSummaryMap);
-      const statusTag = h.eligible ? '可无损归档' : (h.meetsThreshold ? '近期活跃' : '持续观察');
+      const statusTag = h.eligible ? '可归档省磁盘' : (h.meetsThreshold ? '近期活跃' : '持续观察');
       items.push({
         title,
         meta: `${fmtAlertInt(h.pngCount)} 张 · ${fmtAlertMb(h.sizeMb)}`,
@@ -158,10 +165,10 @@ export function buildFdAlertPayload(
   return {
     detail,
     extra: {
-      actionType: 'maintain',
+      actionType: 'restart-app',
       metrics,
       items: items.length > 0 ? items : undefined,
-      secondaryAction: { label: '全部热点', actionType: 'settings', actionTarget: 'settings-memory', actionCat: 'memory' }
+      secondaryAction: { label: hasArchivable ? '归档省磁盘' : '全部热点', actionType: 'settings', actionTarget: 'settings-memory', actionCat: 'memory' }
     }
   };
 }

@@ -161,15 +161,15 @@ export function renderAuxPanelTemplate(params: AuxTemplateParams): string {
         </div>
 
         <div class="mg-actions">
-          <button id="btn-gc-all" type="button" class="sn-btn sn-primary">
-            <span class="sn-txt">释放页面内存</span>
-            <span class="mg-busy-layer">${loaderArc}<span>释放中</span></span>
+          <button id="btn-reload-hub" type="button" class="sn-btn sn-primary" data-tip="关闭后台闲置预览页并重载主界面，清空 Blink/Skia 渲染缓存（不断后台会话与任务）">
+            <span class="sn-txt">重载界面释放</span>
+            <span class="mg-busy-layer">${loaderArc}<span>重载中</span></span>
             <span class="mg-ok-layer">${icons.check}<span class="mg-ok-txt">已释放</span></span>
           </button>
-          <button id="btn-heal-now" type="button" class="sn-btn sn-secondary">
-            <span class="sn-txt">体检并归档</span>
-            <span class="mg-busy-layer">${loaderMatrix}<span>体检中</span></span>
-            <span class="mg-ok-layer">${icons.check}<span class="mg-ok-txt">已完成</span></span>
+          <button id="btn-restart-app" type="button" class="sn-btn sn-secondary" data-tip="平滑重启 Antigravity 与核心引擎，释放数 GB 引擎内存与泄漏句柄并生效新限额">
+            <span class="sn-txt">重启应用释放</span>
+            <span class="mg-busy-layer">${loaderMatrix}<span>重启中</span></span>
+            <span class="mg-ok-layer">${icons.check}<span class="mg-ok-txt">重启中</span></span>
           </button>
         </div>
         </div>

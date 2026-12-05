@@ -167,6 +167,7 @@ export function parseLsLsofOutput(text: unknown): LsFdStats {
     closed_sockets: closedSockets,
     brain_fds: brainFds,
     conv_db_fds: convDbFds,
+    open_conv_db_count: dbCounts.size,
     cli_conv_fds: cliConvFds,
     max_dup_db: maxDupDb,
     max_dup_db_name: maxDupDbName

@@ -145,6 +145,7 @@ export interface LsFdStats {
   closed_sockets: number;
   brain_fds: number;
   conv_db_fds: number;
+  open_conv_db_count?: number;
   cli_conv_fds: number;
   max_dup_db: number;
   max_dup_db_name: string;

@@ -76,21 +76,21 @@ export function evaluateHealth(
     const effLsWarn = activeLimitMb > 0 && isSteady ? Math.max(lsMemWarn, Math.round(activeLimitMb * 1.15)) : lsMemWarn;
     const effLsCrit = activeLimitMb > 0 && isSteady ? Math.max(lsMemCrit, Math.round(activeLimitMb * 1.45)) : lsMemCrit;
     const limitMismatchHint = activeLimitMb > 0 && cfgLimitMb > 0 && activeLimitMb !== cfgLimitMb
-      ? ` 当前进程沿用上次启动的 ${(activeLimitMb / 1024).toFixed(1).replace(/\.0$/, '')} GB 上限，新限额 ${(cfgLimitMb / 1024).toFixed(1).replace(/\.0$/, '')} GB 将在下次空闲重启生效。`
-      : (!ls.has_gomemlimit ? ' 当前核心引擎未注入启动器内存上限（Go 进程无法由外部强制 GC），建议前往设置配置上限；一键瘦身仅温和回收页面堆与高占插件。' : '');
+      ? ` 当前进程沿用旧限额 ${(activeLimitMb / 1024).toFixed(1).replace(/\.0$/, '')} GB，重启后立刻生效新限额 ${(cfgLimitMb / 1024).toFixed(1).replace(/\.0$/, '')} GB。`
+      : (!ls.has_gomemlimit ? ' 当前核心引擎未注入启动器内存上限（Go 进程无法由外部强制 GC），建议配置限额并重启生效。' : '');
 
     if (ls.mem_mb >= effLsCrit || (ls.mem_mb >= effLsWarn && !withinActiveLimitAndCooling)) {
       const isCrit = ls.mem_mb >= effLsCrit;
+      const estFreeGb = Math.max(0.5, (ls.mem_mb - 600) / 1024).toFixed(1).replace(/\.0$/, '');
+      const dbHint = (ls.open_conv_db_count || 0) >= 20 ? `并常驻打开 ${ls.open_conv_db_count} 个历史库` : '';
       addAlert(
         isCrit ? 'critical' : 'warn',
         isCrit ? `核心引擎内存过高（${Math.round(ls.mem_mb)} MB）` : `核心引擎内存偏高（${Math.round(ls.mem_mb)} MB）`,
-        isCrit
-          ? `已超过 ${effLsCrit} MB 高危线。可快速回收页面堆、孤儿与高占插件（不断会话）。${limitMismatchHint}`
-          : `已超过 ${effLsWarn} MB 预警线。可快速回收页面堆与空闲缓存（不断会话）。${limitMismatchHint}`,
-        '一键瘦身',
-        'relieve',
+        `Go 堆与 SQLite C 堆已累积 ${fmtAlertMb(ls.mem_mb)}${dbHint}，外部无法在不重启引擎的前提下热回收；空闲时重启应用预计立降约 ${estFreeGb} GB。${limitMismatchHint}`,
+        '重启应用释放',
+        'restart-app',
         {
-          actionType: 'relieve',
+          actionType: 'restart-app',
           actionPart: 'ls',
           metrics: buildLsMemMetrics(ls, isCrit, activeLimitMb, growth),
           secondaryAction: { label: '查看进程', actionType: 'tab', actionTarget: 'processes', actionPart: 'ls' }
@@ -105,8 +105,8 @@ export function evaluateHealth(
         isCrit ? 'critical' : 'warn',
         isCrit ? `引擎文件打开数接近上限（${ls.total_fds} / 10,240）` : `引擎打开文件数偏高（${ls.total_fds} 个）`,
         fdPayload.detail,
-        '立即归档',
-        'maintain',
+        '重启应用释放',
+        'restart-app',
         fdPayload.extra
       );
     }
@@ -148,11 +148,11 @@ export function evaluateHealth(
       addAlert(
         'warn',
         `同一会话主库被重复打开 ${ls.max_dup_db} 次`,
-        `核心引擎对同一个会话主库同时持有 ${ls.max_dup_db} 个连接，建议立即归档闲置会话释放空间。`,
-        '立即归档',
-        'maintain',
+        `核心引擎对同一个会话主库同时持有 ${ls.max_dup_db} 个连接，重启应用可彻底释放重复句柄与 SQLite 缓存。`,
+        '重启应用释放',
+        'restart-app',
         {
-          actionType: 'maintain',
+          actionType: 'restart-app',
           metrics: [
             { label: '重复句柄', value: `${ls.max_dup_db} 个`, tone: 'warn' },
             { label: '记录库句柄', value: fmtAlertInt(ls.conv_db_fds || 0) }
@@ -187,8 +187,8 @@ export function evaluateHealth(
         sub: p.domNodes ? `DOM ${fmtAlertInt(p.domNodes)} 节点` : undefined,
         tone: Number(p.usedMb || 0) >= 180 ? 'warn' : undefined
       }));
-    addAlert('warn', `单个界面窗口内存偏高（${Math.round(snap.renderers?.max_mb || 0)} MB）`, '长对话页面积累了较多 DOM 与缓存，可一键安全瘦身温和回收（不刷新页面、不断会话）。', '一键瘦身', 'relieve', {
-      actionType: 'relieve',
+    addAlert('warn', `单个界面窗口内存偏高（${Math.round(snap.renderers?.max_mb || 0)} MB）`, '长对话累积了大量 Blink/Skia 渲染与解码图片缓存（普通 GC 无法回收），重载主界面并清理后台预览页可立降数百 MB 且不断后台任务。', '重载界面释放', 'reload-hub', {
+      actionType: 'reload-hub',
       actionPart: 'ren',
       metrics: [
         { label: '单窗最高', value: fmtAlertMb(snap.renderers?.max_mb || 0), tone: 'warn' },
@@ -219,8 +219,9 @@ export function evaluateHealth(
   }
 
   if ((snap.swap?.used_mb || 0) >= swapWarn) {
-    addAlert('warn', `系统虚拟内存占用偏高（${Math.round(snap.swap?.used_mb || 0)} MB）`, '物理内存吃紧导致系统写入较多磁盘交换区，可一键安全瘦身回收窗口缓存与空闲插件。', '一键瘦身', 'relieve', {
-      actionType: 'relieve',
+    const preferReload = (snap.renderers?.total_mb || 0) >= 1200 && (ls?.mem_mb || 0) < lsMemWarn;
+    addAlert('warn', `系统虚拟内存占用偏高（${Math.round(snap.swap?.used_mb || 0)} MB）`, '物理内存吃紧导致系统写入较多磁盘交换区，可重载主界面清理渲染缓存或空闲时重启应用释放数 GB 内存。', preferReload ? '重载界面释放' : '重启应用释放', preferReload ? 'reload-hub' : 'restart-app', {
+      actionType: preferReload ? 'reload-hub' : 'restart-app',
       actionPart: 'sc',
       metrics: [
         { label: '已用交换', value: fmtAlertMb(snap.swap?.used_mb || 0), tone: 'warn' },

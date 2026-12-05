@@ -108,13 +108,36 @@ export async function closeWebviewFromList(
 
 export async function closeIdleExternalFromList(
   port: number | null,
-  targets: CdpTarget[]
+  targets: CdpTarget[],
+  { includeLocalPreviews = false } = {}
 ): Promise<{ ok: boolean; closedCount: number; closedTitles: string[]; error?: string }> {
   if (!port) return { ok: false, closedCount: 0, closedTitles: [], error: '未连接调试通道' };
-  const candidates = targets.filter(t => isClosableWebviewTarget(t) && !isLocalPreviewTarget(t));
+  const candidates = targets.filter(t => isClosableWebviewTarget(t) && (includeLocalPreviews || !isLocalPreviewTarget(t)));
   const closedTitles: string[] = [];
   for (const t of candidates) if (await closeCdpTarget(port, t)) closedTitles.push(humanizePageTarget(t));
   return { ok: true, closedCount: closedTitles.length, closedTitles };
+}
+
+export async function reloadHubPagesFromList(
+  port: number | null,
+  targets: CdpTarget[]
+): Promise<{ ok: boolean; reloadedCount: number; titles: string[]; error?: string }> {
+  if (!port) return { ok: false, reloadedCount: 0, titles: [], error: '未连接调试通道' };
+  const hubs = targets.filter(isHubPageTarget);
+  if (!hubs.length) return { ok: false, reloadedCount: 0, titles: [], error: '未找到 Antigravity 主界面窗口' };
+  const titles: string[] = [];
+  for (const hub of hubs) {
+    if (!hub.webSocketDebuggerUrl) continue;
+    try {
+      await withCdpSession(hub.webSocketDebuggerUrl, async ({ send }) => {
+        await send('Page.reload', { ignoreCache: true });
+      }, 3000);
+      titles.push(humanizePageTarget(hub));
+    } catch {}
+  }
+  return titles.length > 0
+    ? { ok: true, reloadedCount: titles.length, titles }
+    : { ok: false, reloadedCount: 0, titles: [], error: '主界面重载超时，请稍后重试' };
 }
 
 export function humanizePageTarget(target: { title?: string; url?: string } = {}): string {

@@ -41,9 +41,25 @@ export async function handleMemoryAndSpotlightRoutes(ctx: RouteContext): Promise
   }
 
   if (method === 'POST' && url.pathname === '/api/memory/close-idle-pages') {
+    const body = await readJsonBody(req);
     const memMod = ctx.getMemoryGuard();
-    const out = memMod ? await memMod.closeIdleWebviewPages() : { ok: false, closedCount: 0, closedTitles: [], error: '模块未启用' };
+    const out = memMod ? await memMod.closeIdleWebviewPages({ includeLocalPreviews: Boolean(body.includeLocalPreviews) }) : { ok: false, closedCount: 0, closedTitles: [], error: '模块未启用' };
     sendJson(res, out.ok ? 200 : 400, out);
+    return true;
+  }
+
+  if (method === 'POST' && url.pathname === '/api/memory/reload-hub') {
+    const body = await readJsonBody(req);
+    const memMod = ctx.getMemoryGuard();
+    const out = memMod ? await memMod.reloadInterfaceToFreeMemory({ includeLocalPreviews: body.includeLocalPreviews !== false }) : { ok: false, error: '模块未启用' };
+    sendJson(res, out.ok ? 200 : 400, out);
+    return true;
+  }
+
+  if (method === 'POST' && url.pathname === '/api/memory/restart-app') {
+    const body = await readJsonBody(req);
+    const out = await ctx.cdpBootstrap.triggerManualRelaunch({ allowBusy: Boolean(body.allowBusy) });
+    sendJson(res, out.ok ? 200 : (out.busy ? 409 : 400), out);
     return true;
   }
 
