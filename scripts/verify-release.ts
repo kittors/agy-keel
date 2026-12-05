@@ -155,6 +155,7 @@ const requiredFiles = [
   'LICENSE',
   'README.md',
   'README_ZH.md',
+  'hooks.json',
   'tsconfig.json',
   'assets/logo.svg',
   'install.sh',

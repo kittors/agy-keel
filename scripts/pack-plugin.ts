@@ -21,6 +21,7 @@ const INCLUDE = [
   'README_ZH.md',
   'package.json',
   'plugin.json',
+  'hooks.json',
   'tsconfig.json',
   'install.sh',
   'uninstall.sh',

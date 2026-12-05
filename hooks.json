@@ -1,0 +1,11 @@
+{
+  "keel-session-rules": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node src/hooks/session-rules-hook.ts",
+        "timeout": 5
+      }
+    ]
+  }
+}

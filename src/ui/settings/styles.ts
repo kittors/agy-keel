@@ -246,6 +246,11 @@ export function renderSettingsCss(embedded: boolean): string {
       }
       .st-css-box:focus { background: var(--sn-raised); box-shadow: inset 0 0 0 1.5px var(--sn-accent); }
       .st-css-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+      .st-rule-preview { padding: 8px 0 10px; border-top: 1px solid var(--sn-line); }
+      .st-rule-preview summary { cursor: pointer; font: 500 11.5px/16px var(--sn-sans); color: var(--sn-label2); list-style: none; display: inline-flex; align-items: center; gap: 6px; user-select: none; }
+      .st-rule-preview summary::-webkit-details-marker { display: none; }
+      .st-rule-preview summary:hover { color: var(--sn-label); }
+      .st-rule-pre { margin: 8px 0 0; padding: 10px 12px; border-radius: 9px; background: var(--sn-sunken); box-shadow: inset 0 0 0 1px var(--sn-line-control); font: 400 11px/16px var(--sn-mono); color: var(--sn-label2); white-space: pre-wrap; word-break: break-word; max-height: 190px; overflow: auto; }
 
       @keyframes st-stage-in { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
       #settings-root.is-entering { animation: st-stage-in 210ms var(--sn-ease-out-strong); }
