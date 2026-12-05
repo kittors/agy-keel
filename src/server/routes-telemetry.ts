@@ -9,17 +9,29 @@ export async function handleTelemetryRoutes(ctx: RouteContext): Promise<boolean>
 
   if (url.pathname === '/api/usage') {
     const store = ctx.getTelemetry();
+    const forceRefresh = url.searchParams.get('refresh') === '1';
+    store?.syncActiveIfStale({ force: forceRefresh, minIntervalMs: 5000, maxFiles: 12 });
     const range = url.searchParams.get('range') || configStore.get().overviewRange || 'month';
     const fromMs = url.searchParams.get('from');
     const toMs = url.searchParams.get('to');
     const account = url.searchParams.get('account') || 'all';
-    sendJson(res, 200, store ? store.getDashboard({ range, fromMs, toMs, account }) : { available: false, range, account });
+    const spMod = ctx.getSpotlight();
+    if (forceRefresh && spMod) await spMod.refresh(true).catch(() => null);
+    const spSnap = spMod?.getSnapshot?.();
+    const runningFromList = Array.isArray(spSnap?.sessions)
+      ? spSnap.sessions.filter(s => s?.status === 'running').length
+      : -1;
+    const liveRunningCount = runningFromList >= 0
+      ? runningFromList
+      : Math.max(0, Number(spSnap?.counts?.active || 0) - Number(spSnap?.counts?.waiting || 0));
+    sendJson(res, 200, store ? store.getDashboard({ range, fromMs, toMs, account, liveRunningCount }) : { available: false, range, account });
     return true;
   }
 
   if (url.pathname === '/api/quota') {
     const store = ctx.getTelemetry();
     const forceRefresh = url.searchParams.get('refresh') === '1';
+    store?.syncActiveIfStale({ force: forceRefresh, minIntervalMs: 5000, maxFiles: 12 });
     const lsLive = await fetchLiveQuotaFromLanguageServer({ forceRefresh }).catch(() => null);
     const live = lsLive?.available
       ? lsLive
@@ -33,6 +45,8 @@ export async function handleTelemetryRoutes(ctx: RouteContext): Promise<boolean>
 
   if (url.pathname === '/api/usage/requests') {
     const store = ctx.getTelemetry();
+    const forceRefresh = url.searchParams.get('refresh') === '1';
+    store?.syncActiveIfStale({ force: forceRefresh, minIntervalMs: 5000, maxFiles: 12 });
     const out = store
       ? store.queryRequests({
           page: url.searchParams.get('page') ?? undefined,

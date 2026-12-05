@@ -327,7 +327,7 @@ export function createSharedCdpHub({
   async function inspectUserQuota({ forceRefresh = false } = {}) {
     const now = Date.now();
     if (!forceRefresh && cachedQuota && now - lastQuotaAtMs < 15_000) return cachedQuota;
-    const allowForce = Boolean(forceRefresh) && (now - lastForceQuotaAtMs >= 30_000);
+    const allowForce = Boolean(forceRefresh) && (now - lastForceQuotaAtMs >= 5_000);
     const { available, port, targets } = await listPages();
     if (!available) return { available: false, reason: 'cdp_unavailable', port: null };
     const hubTargets = targets.filter(isHubPageTarget);

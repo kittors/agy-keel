@@ -26,6 +26,7 @@ export interface DashboardQueryOptions {
   toMs?: number | string | null;
   account?: string;
   nowMs?: number;
+  liveRunningCount?: number;
 }
 
 export { queryRequests } from './query-requests.ts';
@@ -93,7 +94,7 @@ export function listAccounts(ctx: TelemetryRuntimeContext, bounds: TimeBounds | 
 
 export function getDashboard(
   ctx: TelemetryRuntimeContext,
-  { range = 'month', fromMs = null, toMs = null, account = 'all', nowMs = Date.now() }: DashboardQueryOptions = {}
+  { range = 'month', fromMs = null, toMs = null, account = 'all', nowMs = Date.now(), liveRunningCount = 0 }: DashboardQueryOptions = {}
 ): Record<string, unknown> {
   const store = ctx.ensureOpen();
   if (!store) {
@@ -327,7 +328,11 @@ export function getDashboard(
     };
   });
 
-  const realtime = computeConcurrencyMetrics(store, nowMs, tf, acctFilter);
+  const activeAcct = ctx.refreshAccountDirIfNeeded(nowMs).timeline.slice(-1)[0]?.email || '';
+  const scopedLiveRunning = account === 'all' || !activeAcct || normalizeEmail(account) === activeAcct
+    ? Math.max(0, Math.floor(Number(liveRunningCount) || 0))
+    : 0;
+  const realtime = computeConcurrencyMetrics(store, nowMs, tf, acctFilter, scopedLiveRunning);
 
   return {
     available: true,

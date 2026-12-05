@@ -324,7 +324,13 @@ export function listCandidateDbFiles(
         const full = join(dir, name);
         try {
           const st = statSync(full);
-          if (st.isFile()) candidates.push({ full, source, mtimeMs: st.mtimeMs });
+          if (!st.isFile()) continue;
+          let latestMtime = st.mtimeMs;
+          try {
+            const walSt = statSync(`${full}-wal`);
+            if (walSt.isFile() && walSt.mtimeMs > latestMtime) latestMtime = walSt.mtimeMs;
+          } catch {}
+          candidates.push({ full, source, mtimeMs: latestMtime });
         } catch {}
       }
     } catch {}

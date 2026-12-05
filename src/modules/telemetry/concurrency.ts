@@ -44,7 +44,8 @@ export function computeConcurrencyMetrics(
   store: SqliteDb,
   nowMs: number,
   tf: SqlFilter,
-  acctFilter: SqlFilter
+  acctFilter: SqlFilter,
+  liveRunningCount = 0
 ): RealtimeConcurrencyMetrics {
   const cut1m = nowMs - 60_000;
   const cut5m = nowMs - 300_000;
@@ -55,15 +56,20 @@ export function computeConcurrencyMetrics(
   `).all(cut5m, ...acctFilter.params) as IntervalRow[];
 
   let rpm1m = 0;
-  let activeNow = 0;
+  let sqlActiveNow = 0;
   const recentSpans: Array<[number, number]> = [];
   for (const r of recentRows) {
     const [s, e] = toSpan(r);
     if (s >= cut1m) rpm1m += 1;
-    if (s <= nowMs && e >= nowMs - 3000) activeNow += 1;
+    if (s <= nowMs && e >= nowMs - 3000) sqlActiveNow += 1;
     if (e >= cut1m && s <= nowMs) recentSpans.push([s, e]);
   }
-  const peakConcurrency1m = Math.max(rpm1m > 0 ? 1 : 0, sweepMaxConcurrency(recentSpans, cut1m, nowMs));
+  const activeNow = Math.max(sqlActiveNow, Math.max(0, Math.round(Number(liveRunningCount) || 0)));
+  const peakConcurrency1m = Math.max(
+    rpm1m > 0 ? 1 : 0,
+    activeNow,
+    sweepMaxConcurrency(recentSpans, cut1m, nowMs)
+  );
   const rpm5mAvg = Number((recentRows.length / 5).toFixed(1));
 
   const topMins = store.prepare(`

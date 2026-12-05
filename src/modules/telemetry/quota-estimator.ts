@@ -179,6 +179,7 @@ export function estimateQuotaCapacity({
   const sumFracAll = allSegs.reduce((s, x) => s + x.dFrac, 0);
   const sumReqsAll = allSegs.reduce((s, x) => s + x.dReqs, 0);
 
+  let segEst: QuotaEstimateResult | null = null;
   if (allSegs.length >= 2 && sumFracAll >= 0.025 && sumReqsAll >= 6) {
     const medTok = weightedMedian(allSegs.map(s => ({ value: s.capTok, weight: s.dFrac })));
     const inliers = medTok > 0
@@ -190,7 +191,7 @@ export function estimateQuotaCapacity({
     const wCost = valid.reduce((s, x) => s + x.dCost, 0);
     if (wFrac > 0 && wTok > 0) {
       const confidence: QuotaEstConfidence = valid.length >= 3 && wFrac >= 0.08 ? 'high' : 'medium';
-      return {
+      segEst = {
         estCapTokens: Math.round(wTok / wFrac),
         estCapCostUsd: wCost > 0 ? Number((wCost / wFrac).toFixed(2)) : null,
         estMethod: 'segment_median',
@@ -202,8 +203,9 @@ export function estimateQuotaCapacity({
     }
   }
 
-  // 2) 周期中途检测到额度突然重置/回充，且重置后尚未凑齐干净增量段：严禁拿全局历史硬除
+  // 1) 周期中途发生额度回充/重置时，仅允许采用重置后新纪元干净分段估算，严禁拿全周期历史硬除
   if (resetDetected) {
+    if (segEst) return segEst;
     return {
       estCapTokens: null,
       estCapCostUsd: null,
@@ -215,34 +217,58 @@ export function estimateQuotaCapacity({
     };
   }
 
-  // 3) 已耗尽特例（且无中途重置、无跨切号串账）：本周期真实消耗即为精准满额
-  if (curFrac <= 0.001 && curTok > 0 && !hasAccountSwitchInWindow) {
+  const usedFrac = Math.max(0, 1 - curFrac);
+  const globalCapTok = usedFrac > 0 && curTok > 0 ? curTok / usedFrac : 0;
+  const globalCapCost = usedFrac > 0 && curCost > 0 ? curCost / usedFrac : null;
+
+  // 判断是否存在前段跨设备漏记（如起测点已耗 >=4% 但本地起测已耗几乎为 0，或全局均摊显著低于实测局部速率）
+  const firstEpochPoint = evalPoints.find(p => p.epochId === activeEpoch) || evalPoints[0] || null;
+  const prefixUsed = firstEpochPoint ? Math.max(0, 1 - firstEpochPoint.fraction) : 0;
+  const hasMissingPrefix = Boolean(
+    segEst?.estCapTokens
+    && (
+      (prefixUsed >= 0.04 && firstEpochPoint && firstEpochPoint.tokens < prefixUsed * segEst.estCapTokens * 0.45)
+      || (globalCapTok > 0 && globalCapTok < segEst.estCapTokens * 0.62)
+    )
+  );
+
+  // 2) 已耗尽特例：除非检测到跨设备前段漏记，否则本周期真实消耗即为精准满额
+  if (curFrac <= 0.001 && curTok > 0) {
+    if (hasMissingPrefix && segEst) return segEst;
+    if (!hasAccountSwitchInWindow || curReqs >= 15) {
+      return {
+        estCapTokens: Math.round(curTok),
+        estCapCostUsd: curCost > 0 ? Number(curCost.toFixed(2)) : null,
+        estMethod: 'depleted_exact',
+        estStatus: 'ready',
+        estConfidence: 'high',
+        cleanSegments: allSegs.length,
+        resetDetected: false
+      };
+    }
+  }
+
+  // 3) 若检测到前段跨设备漏记且有高质量干净分段，优先采用抗离群分段中位数
+  if (hasMissingPrefix && segEst) return segEst;
+
+  // 4) 本机记录完整的常规周期：直接以本周期全量真实累计消耗推算，与面板「已耗 / 剩余%」严格算术自洽，不被末尾短期高缓存尾巴拉偏
+  const minFrac = windowKind === '5h' ? 0.06 : 0.05;
+  const minReqs = windowKind === '5h' ? 12 : 15;
+  if (usedFrac >= minFrac && curReqs >= minReqs && curTok > 0) {
+    const conf: QuotaEstConfidence = usedFrac >= 0.2 ? 'high' : (usedFrac >= 0.1 ? 'medium' : 'low');
     return {
-      estCapTokens: Math.round(curTok),
-      estCapCostUsd: curCost > 0 ? Number(curCost.toFixed(2)) : null,
-      estMethod: 'depleted_exact',
+      estCapTokens: Math.round(globalCapTok),
+      estCapCostUsd: globalCapCost != null ? Number(globalCapCost.toFixed(2)) : null,
+      estMethod: 'linear_clean',
       estStatus: 'ready',
-      estConfidence: 'high',
+      estConfidence: conf,
       cleanSegments: allSegs.length,
       resetDetected: false
     };
   }
 
-  // 4) 干净周期的保守线性兜底：提高最低样本门槛，杜绝 5h 窗口 4.3% 放大 23 倍的虚高失真
-  const usedFrac = Math.max(0, 1 - curFrac);
-  const minFrac = windowKind === '5h' ? 0.08 : 0.06;
-  const minReqs = windowKind === '5h' ? 15 : 20;
-  if (usedFrac >= minFrac && curReqs >= minReqs && curTok > 0 && !hasAccountSwitchInWindow) {
-    return {
-      estCapTokens: Math.round(curTok / usedFrac),
-      estCapCostUsd: curCost > 0 ? Number((curCost / usedFrac).toFixed(2)) : null,
-      estMethod: 'linear_clean',
-      estStatus: 'ready',
-      estConfidence: usedFrac >= 0.15 ? 'medium' : 'low',
-      cleanSegments: allSegs.length,
-      resetDetected: false
-    };
-  }
+  // 5) 尚未达到全局样本门槛但已有干净分段时兜底返回分段估算
+  if (segEst) return segEst;
 
   return {
     estCapTokens: null,

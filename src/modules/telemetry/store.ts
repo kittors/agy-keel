@@ -28,6 +28,7 @@ export interface TelemetryStore {
   start(): Promise<void>;
   dispose(): Promise<void>;
   syncAll(opts?: { maxFilesPerScan?: number; offset?: number; nowMs?: number }): SyncAllResult;
+  syncActiveIfStale(opts?: { force?: boolean; minIntervalMs?: number; maxFiles?: number; nowMs?: number }): SyncAllResult | null;
   syncSingleDbFile(filePath: string, source: string, nowMs?: number): number;
   getWaitingStep(conversationId: string): WaitingStepInfo | null;
   getBatchLightSummaries(conversationIds: readonly string[]): Map<string, LightSessionSummary>;
@@ -149,6 +150,12 @@ export function createTelemetryStore({
     dispose,
     syncAll: opts => {
       const res = syncAll(ctx, opts);
+      if (res.inserted > 0) writeEpoch++;
+      return res;
+    },
+    syncActiveIfStale: ({ force = false, minIntervalMs = 6000, maxFiles = 12, nowMs = Date.now() } = {}) => {
+      if (!force && lastSyncMs > 0 && nowMs - lastSyncMs < minIntervalMs) return null;
+      const res = syncAll(ctx, { maxFilesPerScan: force ? Math.max(20, maxFiles) : maxFiles, offset: 0, nowMs });
       if (res.inserted > 0) writeEpoch++;
       return res;
     },

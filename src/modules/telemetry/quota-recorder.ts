@@ -187,6 +187,24 @@ export function computeAccountActiveIntervals(
   return { intervals, switchedInWindow };
 }
 
+function compactCheckpoints(cps: readonly QuotaCheckpoint[], maxCount = MAX_CHECKPOINTS_PER_BUCKET): QuotaCheckpoint[] {
+  if (cps.length <= maxCount) return [...cps];
+  const recentKeep = Math.min(24, Math.floor(maxCount / 2));
+  const head = cps.slice(0, cps.length - recentKeep);
+  const tail = cps.slice(-recentKeep);
+  const headBudget = Math.max(2, maxCount - tail.length);
+  if (head.length <= headBudget) return [...head, ...tail];
+  // 永远保留本纪元最早锚点，对中间历史均匀抽稀，避免周期起点被高频点冲掉
+  const picked: QuotaCheckpoint[] = [head[0]];
+  const slots = headBudget - 1;
+  const step = (head.length - 1) / Math.max(1, slots);
+  for (let i = 1; i <= slots; i++) {
+    const idx = Math.min(head.length - 1, Math.round(i * step));
+    if (picked[picked.length - 1] !== head[idx]) picked.push(head[idx]);
+  }
+  return [...picked, ...tail];
+}
+
 function isRealQuotaRebound(prevFrac: number | null, nextFrac: number): boolean {
   if (prevFrac == null) return false;
   const gain = nextFrac - prevFrac;
@@ -316,7 +334,7 @@ export function recordQuotaSampleBatch(
         event
       });
       if (checkpoints.length > MAX_CHECKPOINTS_PER_BUCKET) {
-        checkpoints = checkpoints.slice(-MAX_CHECKPOINTS_PER_BUCKET);
+        checkpoints = compactCheckpoints(checkpoints, MAX_CHECKPOINTS_PER_BUCKET);
       }
       dirty = true;
     }

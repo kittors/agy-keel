@@ -155,7 +155,7 @@ export async function fetchLiveQuotaFromLanguageServer({
   if (!forceRefresh && cachedLsQuota?.available && nowMs - lastLsQuotaAtMs < 15_000) {
     return cachedLsQuota;
   }
-  const allowForce = Boolean(forceRefresh) && (nowMs - lastLsForceAtMs >= 30_000);
+  const allowForce = Boolean(forceRefresh) && (nowMs - lastLsForceAtMs >= 5_000);
   const headers = {
     'Content-Type': 'application/json',
     'Connect-Protocol-Version': '1',
