@@ -61,7 +61,8 @@ export async function handleMemoryAndSpotlightRoutes(ctx: RouteContext): Promise
 
   if (method === 'GET' && url.pathname === '/api/memory/hotspots') {
     const memMod = ctx.getMemoryGuard();
-    sendJson(res, 200, memMod ? memMod.getHotspots() : { brainHotspots: [], eligibleBrainCount: 0, cliDbCount: 0, staleCliDbsCount: 0 });
+    const forceRefresh = url.searchParams.get('refresh') === '1';
+    sendJson(res, 200, memMod ? await memMod.getHotspots({ refresh: forceRefresh }) : { brainHotspots: [], eligibleBrainCount: 0, cliDbCount: 0, staleCliDbsCount: 0 });
     return true;
   }
 

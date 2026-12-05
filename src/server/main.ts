@@ -209,6 +209,8 @@ export async function startKeelMicrokernel({
 
   const baseUrl = `http://127.0.0.1:${listenPort}`;
   const pluginBaseUrl = buildPluginSidecarBaseUrl(listenPort);
+  const uiWarmupTimer = setTimeout(() => { void import('../ui/aux-panel/index.ts').catch(() => {}); }, 150);
+  uiWarmupTimer.unref?.();
 
   const reconcilePromise = registry.reconcile(configStore.get()).catch(() => {});
   if (!enableCdpLoop) {
@@ -265,6 +267,7 @@ export async function startKeelMicrokernel({
     cdpBootstrap,
     configStore,
     async close() {
+      clearTimeout(uiWarmupTimer);
       if (quotaSampleTimer) { clearInterval(quotaSampleTimer); quotaSampleTimer = null; }
       cdpBootstrap.stop();
       cdpHub.stopSyncLoop();

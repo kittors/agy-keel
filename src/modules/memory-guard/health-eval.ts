@@ -235,7 +235,7 @@ export function evaluateHealth(
   }
 
   const taskTotal = Number(snap.session_tasks?.tree_total_mb ?? snap.session_tasks?.total_mb ?? 0);
-  const taskList = snap.session_tasks?.items || [];
+  const taskList = [...(snap.session_tasks?.items || [])].sort((a, b) => (Number(b.mem_mb) || 0) - (Number(a.mem_mb) || 0));
   const topTask = taskList[0];
   if (taskTotal >= taskWarn) {
     const isCrit = taskTotal >= taskCrit;

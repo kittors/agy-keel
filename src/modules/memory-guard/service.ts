@@ -1,12 +1,8 @@
-import { execFile } from 'node:child_process';
-import { appendFileSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { SharedCdpHub } from '../../core/cdp-hub.ts';
-import { atomicWriteJson } from '../../core/config.ts';
 import { readConversationSummaryIndex } from '../../core/conv-summary-index.ts';
 import { maybeTrimHeap } from '../../core/heap-trim.ts';
 import {
-  ALERTS_LOG_PATH,
   ANTIGRAVITY_DIR,
   ARCHIVE_BRAIN_DIR,
   ARCHIVE_CLI_DB_DIR,
@@ -19,17 +15,22 @@ import {
   LAUNCHER_APP_PATH,
   LEGACY_AUTO_BRAIN_ARCHIVE_DIR,
   LOGS_DIR,
-  METRICS_LOG_PATH,
-  NOTIFY_STATE_PATH,
   PLUGINS_DIR,
   POWERTOOLS_LAUNCH_SCRIPT_PATH,
-  SPILLS_DIR,
-  ensureKeelDirs
+  SPILLS_DIR
 } from '../../core/paths.ts';
-import type { ConfigStore, MemoryGuardConfig } from '../../types/config.ts';
+import type { ConfigStore } from '../../types/config.ts';
 import type { MemorySnapshot, ProcessInfo } from '../../types/memory.ts';
 import { collectSystemSnapshot, computeGrowthSlopeMbPerHour } from './collector.ts';
 import { evaluateHealth, type EvaluateHealthExtras } from './health-eval.ts';
+import {
+  appendMemoryAlert,
+  appendMetricHistoryPoint,
+  getRecentMemoryAlerts,
+  loadMetricHistory,
+  maybeNotifyMemoryAlert,
+  type MetricHistoryPoint
+} from './history-log.ts';
 import { runSafeMemoryRelief } from './relieve.ts';
 import {
   archiveIdleBrainPngs,
@@ -40,23 +41,15 @@ import {
   ensureLauncherMemLimit,
   inspectHooksHealth,
   inspectLauncherGuard,
+  invalidateHotspotCache,
   listArchives,
   restartSidecarProcess,
   restoreBrainArchive,
-  scanFdHotspots,
+  scanFdHotspotsAsync,
   terminateSessionTaskBatch,
   terminateSessionTaskProcess
 } from './healer.ts';
 import type { SessionCandidateInput } from './workspace-index.ts';
-
-interface MetricHistoryPoint {
-  ts: number;
-  timestamp: string;
-  ag_total_mb: number;
-  ls_mem_mb: number;
-  ls_fds: number;
-  self_mem_mb: number;
-}
 
 export function createMemoryGuardModule({
   configStore,
@@ -70,11 +63,13 @@ export function createMemoryGuardModule({
   let latestSnapshot: MemorySnapshot | null = null;
   let latestProcs: ProcessInfo[] = [];
   let latestProjectServicePids = new Set<number>();
-  let latestHotspots: ReturnType<typeof scanFdHotspots> | null = null;
+  let latestHotspots: Awaited<ReturnType<typeof scanFdHotspotsAsync>> | null = null;
   let latestHotspotsAt = 0;
+  let hotspotScanPromise: Promise<Awaited<ReturnType<typeof scanFdHotspotsAsync>>> | null = null;
   let history: MetricHistoryPoint[] = [];
   let pollTimer: ReturnType<typeof setInterval> | null = null;
   let healTimer: ReturnType<typeof setTimeout> | null = null;
+  let bootHotspotTimer: ReturnType<typeof setTimeout> | null = null;
   let collecting: Promise<MemorySnapshot> | null = null;
   let running = false;
 
@@ -94,76 +89,38 @@ export function createMemoryGuardModule({
     powertoolsLaunchScriptPath: POWERTOOLS_LAUNCH_SCRIPT_PATH
   };
 
-  function appendAlert(level: string, message: string): void {
-    try {
-      ensureKeelDirs();
-      appendFileSync(ALERTS_LOG_PATH, `[${new Date().toISOString()}] [${level}] ${message}\n`, { mode: 0o600 });
-    } catch {}
+  const appendAlert = appendMemoryAlert;
+  const getRecentAlerts = getRecentMemoryAlerts;
+  const maybeNotify = maybeNotifyMemoryAlert;
+  const loadHistory = loadMetricHistory;
+  const appendMetricPoint = (snap: MemorySnapshot, memCfg: ReturnType<ConfigStore['get']>['memory']): void => {
+    history = appendMetricHistoryPoint(history, snap, memCfg);
+  };
+
+  function applyHealth(snap: MemorySnapshot, cfg: ReturnType<ConfigStore['get']>): void {
+    const health = evaluateHealth(snap, cfg.memory, cfg.selfMemWarnMb, {
+      hotspots: latestHotspots,
+      convSummaryMap: readConversationSummaryIndex(ANTIGRAVITY_DIR, Date.now(), 320),
+      rendererPages: (snap.renderer_pages || null) as EvaluateHealthExtras['rendererPages']
+    });
+    snap.status = health.status;
+    snap.warnings = health.warnings;
+    snap.criticals = health.criticals;
+    snap.alert_details = health.alert_details;
   }
 
-  function getRecentAlerts(limit = 15): string[] {
-    if (!existsSync(ALERTS_LOG_PATH)) return [];
-    try {
-      return readFileSync(ALERTS_LOG_PATH, 'utf8').split(/\r?\n/).filter(Boolean).slice(-limit).reverse();
-    } catch {
-      return [];
-    }
-  }
-
-  function maybeNotify(memCfg: MemoryGuardConfig, key: string, title: string, subtitle: string, body: string): void {
-    if (process.platform !== 'darwin' || !memCfg?.enableNotifications) return;
-    let state: { last_notify_ts?: Record<string, number> } = { last_notify_ts: {} };
-    try {
-      if (existsSync(NOTIFY_STATE_PATH)) state = JSON.parse(readFileSync(NOTIFY_STATE_PATH, 'utf8')) || state;
-    } catch {}
-    const nowSec = Date.now() / 1000;
-    const lastTs = Number(state.last_notify_ts?.[key] || 0);
-    if (nowSec - lastTs < Number(memCfg.notifyCooldownSec || 3600)) return;
-    state.last_notify_ts = { ...(state.last_notify_ts || {}), [key]: nowSec };
-    try { atomicWriteJson(NOTIFY_STATE_PATH, state); } catch {}
-    const sTitle = String(title).replace(/"/g, "'");
-    const sSub = String(subtitle).replace(/"/g, "'");
-    const sBody = String(body).replace(/"/g, "'").slice(0, 180);
-    execFile('osascript', ['-e', `display notification "${sBody}" with title "${sTitle}" subtitle "${sSub}"`], { timeout: 5000 }, () => {});
-  }
-
-  function loadHistory(): MetricHistoryPoint[] {
-    if (!existsSync(METRICS_LOG_PATH)) return [];
-    try {
-      return readFileSync(METRICS_LOG_PATH, 'utf8')
-        .trim()
-        .split(/\r?\n/)
-        .slice(-60)
-        .map(l => { try { return JSON.parse(l) as MetricHistoryPoint; } catch { return null; } })
-        .filter((x): x is MetricHistoryPoint => Boolean(x));
-    } catch {
-      return [];
-    }
-  }
-
-  function appendMetricPoint(snap: MemorySnapshot, memCfg: MemoryGuardConfig): void {
-    const point: MetricHistoryPoint = {
-      ts: snap.ts,
-      timestamp: snap.timestamp,
-      ag_total_mb: snap.ag_total_mb,
-      ls_mem_mb: snap.language_server?.mem_mb || 0,
-      ls_fds: snap.language_server?.total_fds || 0,
-      self_mem_mb: snap.self_mem_mb || 0
-    };
-    history.push(point);
-    if (history.length > 60) history = history.slice(-60);
-    try {
-      ensureKeelDirs();
-      appendFileSync(METRICS_LOG_PATH, `${JSON.stringify(point)}\n`, { mode: 0o600 });
-      if (statSync(METRICS_LOG_PATH).size > 384 * 1024) {
-        const cutoff = Math.floor(Date.now() / 1000) - Number(memCfg?.metricsRetentionDays || 7) * 86400;
-        const kept = readFileSync(METRICS_LOG_PATH, 'utf8')
-          .split(/\r?\n/)
-          .filter(Boolean)
-          .filter(ln => { try { return ((JSON.parse(ln) as { ts?: number }).ts || 0) >= cutoff; } catch { return false; } });
-        writeFileSync(METRICS_LOG_PATH, kept.length ? `${kept.join('\n')}\n` : '', { mode: 0o600 });
-      }
-    } catch {}
+  async function refreshHotspots({ forceRescan = false } = {}): Promise<Awaited<ReturnType<typeof scanFdHotspotsAsync>>> {
+    if (hotspotScanPromise && !forceRescan) return hotspotScanPromise;
+    const task = (async () => {
+      const cfg = configStore.get();
+      const res = await scanFdHotspotsAsync(archivePaths, cfg.memory, { forceRescan });
+      latestHotspots = res;
+      latestHotspotsAt = Date.now();
+      if (latestSnapshot) applyHealth(latestSnapshot, cfg);
+      return res;
+    })();
+    hotspotScanPromise = task;
+    try { return await task; } finally { if (hotspotScanPromise === task) hotspotScanPromise = null; }
   }
 
   async function refresh({ includePages = false, includeHotspots = false } = {}): Promise<MemorySnapshot> {
@@ -171,10 +128,7 @@ export function createMemoryGuardModule({
     collecting = (async () => {
       const cfg = configStore.get();
       const snap = await collectSystemSnapshot({
-        brainDir: BRAIN_DIR,
-        lsLogPath,
-        memCfg: cfg.memory,
-        selfMemWarnMb: cfg.selfMemWarnMb,
+        brainDir: BRAIN_DIR, lsLogPath, memCfg: cfg.memory, selfMemWarnMb: cfg.selfMemWarnMb,
         inspectHooksHealth: () => inspectHooksHealth({ hooksPath: HOOKS_PATH, pluginsDir: PLUGINS_DIR }),
         inspectLauncherGuard: () => inspectLauncherGuard(launcherPaths, cfg.memory),
         getSpotlightSnapshot
@@ -186,32 +140,15 @@ export function createMemoryGuardModule({
       delete cleanSnap._projectServicePids;
       appendMetricPoint(cleanSnap, cfg.memory);
       cleanSnap.growth_mb_per_hour = computeGrowthSlopeMbPerHour(history);
-      const fdWarnLine = Number(cfg.memory.lsFdsWarn || 3000);
-      const needsFreshHotspots = includeHotspots || !latestHotspots
-        || (Date.now() - latestHotspotsAt >= 60_000 && Boolean(cleanSnap.language_server && cleanSnap.language_server.total_fds >= fdWarnLine * 0.85));
-      if (needsFreshHotspots) {
-        latestHotspots = scanFdHotspots(archivePaths, cfg.memory);
-        latestHotspotsAt = Date.now();
-      }
+      if (includeHotspots) await refreshHotspots();
+      else if (!latestHotspots || Date.now() - latestHotspotsAt >= 180_000) void refreshHotspots().catch(() => {});
       if (includePages && cdpHub) cleanSnap.renderer_pages = await cdpHub.inspectRendererHeaps();
-      const health = evaluateHealth(cleanSnap, cfg.memory, cfg.selfMemWarnMb, {
-        hotspots: latestHotspots,
-        convSummaryMap: readConversationSummaryIndex(ANTIGRAVITY_DIR, Date.now(), 320),
-        rendererPages: (cleanSnap.renderer_pages || null) as EvaluateHealthExtras['rendererPages']
-      });
-      cleanSnap.status = health.status;
-      cleanSnap.warnings = health.warnings;
-      cleanSnap.criticals = health.criticals;
-      cleanSnap.alert_details = health.alert_details;
+      applyHealth(cleanSnap, cfg);
       latestSnapshot = cleanSnap;
       maybeTrimHeap(20, 45_000);
       return cleanSnap;
     })();
-    try {
-      return await collecting;
-    } finally {
-      collecting = null;
-    }
+    try { return await collecting; } finally { collecting = null; }
   }
 
   async function runMaintenance({ manual = true, fast = false, snapshot = null }: { manual?: boolean; fast?: boolean; snapshot?: MemorySnapshot | null } = {}) {
@@ -233,7 +170,7 @@ export function createMemoryGuardModule({
     }
     const shouldArchiveBrains = !fast || Boolean(latestHotspots && latestHotspots.eligibleBrainCount > 0);
     if (shouldArchiveBrains && (manual || mem.autoArchiveIdleBrainPngs)) {
-      const archived = await archiveIdleBrainPngs(archivePaths, mem);
+      const archived = await archiveIdleBrainPngs(archivePaths, mem, { preScannedHotspots: latestHotspots?.brainHotspots || null });
       result.archivedBrains = archived;
       for (const b of archived) appendAlert('HEAL', `无损归档会话 ${b.conversationId.slice(0, 12)} 的 ${b.pngCount} 张截图 (${b.sizeMb} MB)`);
     }
@@ -267,8 +204,7 @@ export function createMemoryGuardModule({
         appendAlert('WARN', msg);
         maybeNotify(mem, 'warn', 'Keel 内存守护', '资源占用提醒', msg);
       }
-      latestHotspots = scanFdHotspots(archivePaths, mem);
-      latestHotspotsAt = Date.now();
+      await refreshHotspots();
       await refresh();
     }
     return result;
@@ -289,13 +225,16 @@ export function createMemoryGuardModule({
   function stopTimers(): void {
     if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
     if (healTimer) { clearTimeout(healTimer); healTimer = null; }
+    if (bootHotspotTimer) { clearTimeout(bootHotspotTimer); bootHotspotTimer = null; }
   }
 
   async function start(): Promise<void> {
     running = true;
     history = loadHistory();
-    await refresh({ includeHotspots: true }).catch(() => {});
+    await refresh({ includeHotspots: false }).catch(() => {});
     stopTimers();
+    bootHotspotTimer = setTimeout(() => { bootHotspotTimer = null; if (running) void refreshHotspots().catch(() => {}); }, 2500);
+    bootHotspotTimer.unref?.();
     pollTimer = setInterval(() => { refresh().catch(() => {}); }, 30_000);
     pollTimer.unref?.();
     healTimer = setTimeout(() => { healTimer = null; scheduleAutoHeal(); }, 15_000);
@@ -334,16 +273,18 @@ export function createMemoryGuardModule({
       if (res.ok && res.closedCount > 0) appendAlert('ACTION', `清理 ${res.closedCount} 个闲置外部预览页`);
       return res;
     },
-    getHotspots() {
-      latestHotspots = scanFdHotspots(archivePaths, configStore.get().memory);
-      latestHotspotsAt = Date.now();
-      return latestHotspots;
+    async getHotspots({ refresh: forceRefresh = false } = {}) {
+      if (!forceRefresh && latestHotspots) {
+        if (Date.now() - latestHotspotsAt >= 60_000) void refreshHotspots().catch(() => {});
+        return latestHotspots;
+      }
+      return refreshHotspots({ forceRescan: forceRefresh });
     },
     getArchives: () => listArchives(archivePaths),
     async archiveConversation(conversationId: string) {
       const res = await archiveIdleBrainPngs(archivePaths, configStore.get().memory, { conversationId, forceThreshold: true });
-      latestHotspots = scanFdHotspots(archivePaths, configStore.get().memory);
-      latestHotspotsAt = Date.now();
+      invalidateHotspotCache(BRAIN_DIR, conversationId);
+      await refreshHotspots();
       if (res.length > 0) appendAlert('ACTION', `手动归档会话 ${conversationId.slice(0, 12)} 的 ${res[0].pngCount} 张截图 (${res[0].sizeMb} MB)`);
       return { ok: res.length > 0, archived: res };
     },
@@ -351,8 +292,8 @@ export function createMemoryGuardModule({
       const res = await restoreBrainArchive(archivePaths, archiveId);
       if (res.ok) {
         appendAlert('ACTION', `还原归档 ${archiveId} (${res.restoredCount} 文件)`);
-        latestHotspots = scanFdHotspots(archivePaths, configStore.get().memory);
-        latestHotspotsAt = Date.now();
+        invalidateHotspotCache(BRAIN_DIR);
+        await refreshHotspots();
       }
       return res;
     },

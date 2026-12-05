@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, statSync, un
 import { join, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import type { MemoryGuardConfig } from '../../types/config.ts';
+import { invalidateHotspotCache, scanFdHotspotsAsync, walkPngFilesAsync } from './hotspot-scanner.ts';
 
 const execFileAsync = promisify(execFile);
 const VALID_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/;
@@ -157,23 +158,35 @@ export function scanFdHotspots(
 export async function archiveIdleBrainPngs(
   { brainDir, conversationsDir, archiveBrainDir }: ArchivePaths,
   memCfg: Partial<MemoryGuardConfig> = {},
-  { conversationId = '', forceThreshold = false, nowMs = Date.now() } = {}
+  {
+    conversationId = '',
+    forceThreshold = false,
+    nowMs = Date.now(),
+    preScannedHotspots = null
+  }: {
+    conversationId?: string;
+    forceThreshold?: boolean;
+    nowMs?: number;
+    preScannedHotspots?: Array<{ conversationId: string; sizeMb: number; eligible?: boolean }> | null;
+  } = {}
 ) {
   if (!brainDir || !archiveBrainDir) return [];
   const targets: Array<{ conversationId: string; pngs: PngEntry[]; sizeMb: number }> = [];
   if (conversationId && VALID_ID_RE.test(conversationId)) {
     const convDir = join(brainDir, conversationId);
     if (existsSync(convDir)) {
-      const pngs = walkPngFiles(convDir);
+      const pngs = await walkPngFilesAsync(convDir);
       if (pngs.length > 0 && (forceThreshold || pngs.length >= Number(memCfg.brainPngArchiveThreshold || 250))) {
         const sizeMb = Number((pngs.reduce((s, p) => s + p.size, 0) / (1024 * 1024)).toFixed(1));
         targets.push({ conversationId, pngs, sizeMb });
       }
     }
   } else {
-    const hotspots = scanFdHotspots({ brainDir, conversationsDir }, memCfg, nowMs).brainHotspots.filter(h => h.eligible);
+    const hotspots = Array.isArray(preScannedHotspots)
+      ? preScannedHotspots.filter(h => h.eligible !== false)
+      : (await scanFdHotspotsAsync({ brainDir, conversationsDir }, memCfg, { nowMs })).brainHotspots.filter(h => h.eligible);
     for (const h of hotspots) {
-      const pngs = walkPngFiles(join(brainDir, h.conversationId));
+      const pngs = await walkPngFilesAsync(join(brainDir, h.conversationId));
       if (pngs.length > 0) targets.push({ conversationId: h.conversationId, pngs, sizeMb: h.sizeMb });
     }
   }
@@ -191,6 +204,7 @@ export async function archiveIdleBrainPngs(
     if (count < item.pngs.length) { unlinkSync(tarPath); continue; }
     for (const p of item.pngs) { try { unlinkSync(p.full); } catch {} }
     pruneEmptyDirs(convDir, convDir);
+    invalidateHotspotCache(brainDir, item.conversationId);
     archived.push({ conversationId: item.conversationId, pngCount: item.pngs.length, sizeMb: item.sizeMb, tarName });
   }
   return archived;
