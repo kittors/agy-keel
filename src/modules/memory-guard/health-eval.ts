@@ -1,6 +1,19 @@
 import type { MemoryGuardConfig } from '../../types/config.ts';
-import type { HealthAlertDetail, MemorySnapshot } from '../../types/memory.ts';
+import type { HealthAlertDetail, HealthAlertMetric, HealthAlertSubItem, MemorySnapshot } from '../../types/memory.ts';
+import {
+  buildFdAlertPayload,
+  buildLsMemMetrics,
+  fmtAlertInt,
+  fmtAlertMb,
+  fmtEtimeShort,
+  resolveConvLabel,
+  type EvaluateHealthExtras,
+  type FdHotspotSummaryItem,
+  type FdHotspotsSummary
+} from './health-alert-format.ts';
 import { humanizeSidecarName } from './task-classifier.ts';
+
+export type { EvaluateHealthExtras, FdHotspotSummaryItem, FdHotspotsSummary };
 
 function parseLimitMb(raw: unknown): number {
   const m = /^(\d+(?:\.\d+)?)\s*(MiB|GiB|MB|GB)$/i.exec(String(raw || '').trim());
@@ -13,7 +26,8 @@ function parseLimitMb(raw: unknown): number {
 export function evaluateHealth(
   snap: Partial<MemorySnapshot>,
   memCfg: Partial<MemoryGuardConfig> = {},
-  selfMemWarnMb = 120
+  selfMemWarnMb = 120,
+  extras: EvaluateHealthExtras = {}
 ): { status: 'HEALTHY' | 'WARN' | 'CRITICAL'; warnings: string[]; criticals: string[]; alert_details: HealthAlertDetail[] } {
   const warnings: string[] = [];
   const criticals: string[] = [];
@@ -32,6 +46,9 @@ export function evaluateHealth(
   };
 
   const ls = snap.language_server;
+  const hotspots = extras.hotspots || null;
+  const convSummaryMap = extras.convSummaryMap || null;
+  const rendererPages = extras.rendererPages || (snap.renderer_pages as EvaluateHealthExtras['rendererPages']) || null;
   const lsMemWarn = Number(memCfg.lsMemWarnMb || 3200);
   const lsMemCrit = Number(memCfg.lsMemCritMb || 4500);
   const lsFdsWarn = Number(memCfg.lsFdsWarn || 3000);
@@ -61,59 +78,190 @@ export function evaluateHealth(
     const limitMismatchHint = activeLimitMb > 0 && cfgLimitMb > 0 && activeLimitMb !== cfgLimitMb
       ? ` 当前进程沿用上次启动的 ${(activeLimitMb / 1024).toFixed(1).replace(/\.0$/, '')} GB 上限，新限额 ${(cfgLimitMb / 1024).toFixed(1).replace(/\.0$/, '')} GB 将在下次空闲重启生效。`
       : (!ls.has_gomemlimit ? ' 当前核心引擎未注入启动器内存上限（Go 进程无法由外部强制 GC），建议前往设置配置上限；一键瘦身仅温和回收页面堆与高占插件。' : '');
-    if (ls.mem_mb >= effLsCrit) {
-      addAlert('critical', `核心引擎内存过高（${Math.round(ls.mem_mb)} MB）`, `已超过 ${effLsCrit} MB 高危线。可快速回收页面堆、孤儿与高占插件（不断会话）。${limitMismatchHint}`, '一键瘦身', 'relieve', { actionType: 'relieve', actionPart: 'ls' });
-    } else if (ls.mem_mb >= effLsWarn && !withinActiveLimitAndCooling) {
-      addAlert('warn', `核心引擎内存偏高（${Math.round(ls.mem_mb)} MB）`, `已超过 ${effLsWarn} MB 预警线。可快速回收页面堆与空闲缓存（不断会话）。${limitMismatchHint}`, '一键瘦身', 'relieve', { actionType: 'relieve', actionPart: 'ls' });
+
+    if (ls.mem_mb >= effLsCrit || (ls.mem_mb >= effLsWarn && !withinActiveLimitAndCooling)) {
+      const isCrit = ls.mem_mb >= effLsCrit;
+      addAlert(
+        isCrit ? 'critical' : 'warn',
+        isCrit ? `核心引擎内存过高（${Math.round(ls.mem_mb)} MB）` : `核心引擎内存偏高（${Math.round(ls.mem_mb)} MB）`,
+        isCrit
+          ? `已超过 ${effLsCrit} MB 高危线。可快速回收页面堆、孤儿与高占插件（不断会话）。${limitMismatchHint}`
+          : `已超过 ${effLsWarn} MB 预警线。可快速回收页面堆与空闲缓存（不断会话）。${limitMismatchHint}`,
+        '一键瘦身',
+        'relieve',
+        {
+          actionType: 'relieve',
+          actionPart: 'ls',
+          metrics: buildLsMemMetrics(ls, isCrit, activeLimitMb, growth),
+          secondaryAction: { label: '查看进程', actionType: 'tab', actionTarget: 'processes', actionPart: 'ls' }
+        }
+      );
     }
-    if (ls.total_fds >= lsFdsCrit) {
-      addAlert('critical', `引擎文件打开数接近上限（${ls.total_fds} / 10,240）`, '已打开文件数逼近系统上限，容易引发保存失败或断连，建议立即归档闲置会话。', '立即归档', 'maintain', { actionType: 'maintain' });
-    } else if (ls.total_fds >= lsFdsWarn) {
-      addAlert('warn', `引擎打开文件数偏高（${ls.total_fds} 个）`, '历史会话与记录库打开较多，可直接执行无损归档降低打开数。', '立即归档', 'maintain', { actionType: 'maintain' });
+
+    if (ls.total_fds >= lsFdsWarn) {
+      const isCrit = ls.total_fds >= lsFdsCrit;
+      const fdPayload = buildFdAlertPayload(ls, isCrit, lsFdsWarn, hotspots, convSummaryMap);
+      addAlert(
+        isCrit ? 'critical' : 'warn',
+        isCrit ? `引擎文件打开数接近上限（${ls.total_fds} / 10,240）` : `引擎打开文件数偏高（${ls.total_fds} 个）`,
+        fdPayload.detail,
+        '立即归档',
+        'maintain',
+        fdPayload.extra
+      );
     }
-    if (ls.closed_sockets >= closedCrit) {
-      addAlert('critical', `有 ${ls.closed_sockets} 个滞留连接未释放`, '网络或本地管道连接长期处于待关闭状态，建议排查并重启空闲插件服务。', '查看进程', 'processes', { actionType: 'tab', actionPart: 'sc' });
-    } else if (ls.closed_sockets >= closedWarn) {
-      addAlert('warn', `有 ${ls.closed_sockets} 个滞留连接`, '部分本地连接尚未完全回收，持续增加时可前往进程页排查。', '查看进程', 'processes', { actionType: 'tab', actionPart: 'sc' });
+
+    if (ls.closed_sockets >= closedWarn) {
+      const isCrit = ls.closed_sockets >= closedCrit;
+      addAlert(
+        isCrit ? 'critical' : 'warn',
+        isCrit ? `有 ${ls.closed_sockets} 个滞留连接未释放` : `有 ${ls.closed_sockets} 个滞留连接`,
+        isCrit
+          ? '网络或本地管道连接长期处于待关闭状态，建议排查并重启空闲插件服务。'
+          : '部分本地连接尚未完全回收，持续增加时可前往进程页排查。',
+        '查看进程',
+        'processes',
+        {
+          actionType: 'tab',
+          actionPart: 'sc',
+          metrics: [
+            { label: '滞留连接', value: `${ls.closed_sockets} 个`, tone: isCrit ? 'crit' : 'warn' },
+            { label: '总打开数', value: fmtAlertInt(ls.total_fds) }
+          ]
+        }
+      );
     }
+
     if (ls.max_dup_db >= dupDbWarn) {
-      addAlert('warn', `同一会话主库被重复打开 ${ls.max_dup_db} 次`, `核心引擎对同一个会话主库同时持有 ${ls.max_dup_db} 个连接，建议立即归档闲置会话释放空间。`, '立即归档', 'maintain', { actionType: 'maintain' });
+      const rawName = String(ls.max_dup_db_name || '').trim();
+      const cid = rawName.replace(/\.db$/i, '');
+      const dupItems: HealthAlertSubItem[] = [];
+      if (cid) {
+        const { title, projectName } = resolveConvLabel(cid, convSummaryMap);
+        dupItems.push({
+          title,
+          meta: `重复持有 ${ls.max_dup_db} 个连接`,
+          sub: projectName ? `${projectName} · ${rawName}` : rawName,
+          tone: 'warn'
+        });
+      }
+      addAlert(
+        'warn',
+        `同一会话主库被重复打开 ${ls.max_dup_db} 次`,
+        `核心引擎对同一个会话主库同时持有 ${ls.max_dup_db} 个连接，建议立即归档闲置会话释放空间。`,
+        '立即归档',
+        'maintain',
+        {
+          actionType: 'maintain',
+          metrics: [
+            { label: '重复句柄', value: `${ls.max_dup_db} 个`, tone: 'warn' },
+            { label: '记录库句柄', value: fmtAlertInt(ls.conv_db_fds || 0) }
+          ],
+          items: dupItems.length > 0 ? dupItems : undefined,
+          secondaryAction: { label: '全部热点', actionType: 'settings', actionTarget: 'settings-memory', actionCat: 'memory' }
+        }
+      );
     }
   }
 
   if ((snap.rpc_listconv_rpm || 0) >= rpcWarn) {
-    addAlert('warn', `后台会话列表刷新偏频繁（${snap.rpc_listconv_rpm} 次/分）`, '短时间内重复拉取会话列表会推高引擎负载，可检查是否有多个侧边插件在同时轮询。', '查看进程', 'processes', { actionType: 'tab', actionPart: 'sc' });
+    addAlert('warn', `后台会话列表刷新偏频繁（${snap.rpc_listconv_rpm} 次/分）`, '短时间内重复拉取会话列表会推高引擎负载，可检查是否有多个侧边插件在同时轮询。', '查看进程', 'processes', {
+      actionType: 'tab',
+      actionPart: 'sc',
+      metrics: [
+        { label: '刷新频率', value: `${snap.rpc_listconv_rpm} 次/分`, tone: 'warn' },
+        { label: '预警阈值', value: `${rpcWarn} 次/分` },
+        { label: '插件服务', value: `${(snap.sidecars || []).length} 个` }
+      ]
+    });
   }
+
   if ((snap.renderers?.max_mb || 0) >= rendererWarn) {
-    addAlert('warn', `单个界面窗口内存偏高（${Math.round(snap.renderers?.max_mb || 0)} MB）`, '长对话页面积累了较多 DOM 与缓存，可一键安全瘦身温和回收（不刷新页面、不断会话）。', '一键瘦身', 'relieve', { actionType: 'relieve', actionPart: 'ren' });
+    const topPages = [...(rendererPages?.pages || [])]
+      .filter(p => Number(p.usedMb || 0) > 0)
+      .sort((a, b) => Number(b.usedMb || 0) - Number(a.usedMb || 0))
+      .slice(0, 3)
+      .map<HealthAlertSubItem>(p => ({
+        title: String(p.title || '界面窗口').trim(),
+        meta: `${Math.round(Number(p.usedMb || 0))} MB 堆`,
+        sub: p.domNodes ? `DOM ${fmtAlertInt(p.domNodes)} 节点` : undefined,
+        tone: Number(p.usedMb || 0) >= 180 ? 'warn' : undefined
+      }));
+    addAlert('warn', `单个界面窗口内存偏高（${Math.round(snap.renderers?.max_mb || 0)} MB）`, '长对话页面积累了较多 DOM 与缓存，可一键安全瘦身温和回收（不刷新页面、不断会话）。', '一键瘦身', 'relieve', {
+      actionType: 'relieve',
+      actionPart: 'ren',
+      metrics: [
+        { label: '单窗最高', value: fmtAlertMb(snap.renderers?.max_mb || 0), tone: 'warn' },
+        { label: '窗口总计', value: fmtAlertMb(snap.renderers?.total_mb || 0) },
+        { label: '窗口进程', value: `${snap.renderers?.count || 0} 个` }
+      ],
+      items: topPages.length > 0 ? topPages : undefined,
+      secondaryAction: { label: '查看页面', actionType: 'tab', actionTarget: 'processes', actionPart: 'ren' }
+    });
   }
+
   for (const s of snap.sidecars || []) {
     const threshold = s.isSelf ? selfMemWarnMb : sidecarWarn;
     if (s.mem_mb >= threshold) {
       const label = humanizeSidecarName(s.name);
+      const scMetrics: HealthAlertMetric[] = [
+        { label: '当前占用', value: fmtAlertMb(s.mem_mb), tone: 'warn' },
+        { label: '预警阈值', value: `${threshold} MB` },
+        { label: 'PID', value: String(s.pid) }
+      ];
+      if (s.etime) scMetrics.push({ label: '运行时长', value: fmtEtimeShort(s.etime) });
       if (s.isSelf) {
-        addAlert('warn', `${label}内存偏高（${Math.round(s.mem_mb)} MB）`, `超过 ${threshold} MB 预警线，可在设置页按需关闭暂不使用的模块以降低占用。`, '打开设置', 'settings-modules', { actionType: 'settings', actionCat: 'modules' });
+        addAlert('warn', `${label}内存偏高（${Math.round(s.mem_mb)} MB）`, `超过 ${threshold} MB 预警线，可在设置页按需关闭暂不使用的模块以降低占用。`, '打开设置', 'settings-modules', { actionType: 'settings', actionCat: 'modules', metrics: scMetrics });
       } else {
-        addAlert('warn', `${label}内存偏高（${Math.round(s.mem_mb)} MB）`, `超过 ${threshold} MB 预警线，可直接重启该后台服务回收内存，不影响当前对话。`, '重启释放', 'processes', { actionType: 'restart-sidecar', actionPid: s.pid, actionPart: 'sc' });
+        addAlert('warn', `${label}内存偏高（${Math.round(s.mem_mb)} MB）`, `超过 ${threshold} MB 预警线，可直接重启该后台服务回收内存，不影响当前对话。`, '重启释放', 'processes', { actionType: 'restart-sidecar', actionPid: s.pid, actionPart: 'sc', metrics: scMetrics });
       }
     }
   }
+
   if ((snap.swap?.used_mb || 0) >= swapWarn) {
-    addAlert('warn', `系统虚拟内存占用偏高（${Math.round(snap.swap?.used_mb || 0)} MB）`, '物理内存吃紧导致系统写入较多磁盘交换区，可一键安全瘦身回收窗口缓存与空闲插件。', '一键瘦身', 'relieve', { actionType: 'relieve', actionPart: 'sc' });
+    addAlert('warn', `系统虚拟内存占用偏高（${Math.round(snap.swap?.used_mb || 0)} MB）`, '物理内存吃紧导致系统写入较多磁盘交换区，可一键安全瘦身回收窗口缓存与空闲插件。', '一键瘦身', 'relieve', {
+      actionType: 'relieve',
+      actionPart: 'sc',
+      metrics: [
+        { label: '已用交换', value: fmtAlertMb(snap.swap?.used_mb || 0), tone: 'warn' },
+        { label: '总交换区', value: fmtAlertMb(snap.swap?.total_mb || 0) },
+        { label: '应用总占', value: fmtAlertMb(snap.ag_total_mb || 0) }
+      ]
+    });
   }
+
   if (snap.hooks_health && !snap.hooks_health.ok) {
     addAlert('warn', snap.hooks_health.issue, '检测到异常的 Hook 配置，建议前往设置页检查。', '打开设置', 'settings-memory', { actionType: 'settings', actionCat: 'memory' });
   }
 
   const taskTotal = Number(snap.session_tasks?.tree_total_mb ?? snap.session_tasks?.total_mb ?? 0);
-  const topTask = snap.session_tasks?.items?.[0];
-  const fmtMb = (mb: number) => (mb >= 1024 ? `${(mb / 1024).toFixed(2)} GB` : `${Math.round(mb)} MB`);
-  if (taskTotal >= taskCrit) {
-    const lead = topTask ? `${topTask.name}（${fmtMb(topTask.mem_mb)}）` : fmtMb(taskTotal);
-    addAlert('critical', `会话后台任务内存过高（共 ${fmtMb(taskTotal)}）`, `最高占用项：${lead}，可在进程页终止不再需要的构建或服务子进程。`, '查看任务', 'processes', { actionType: 'tab', actionPart: 'task' });
-  } else if (taskTotal >= taskWarn) {
-    const lead = topTask ? `${topTask.name}（${fmtMb(topTask.mem_mb)}）` : fmtMb(taskTotal);
-    addAlert('warn', `会话后台任务内存偏高（共 ${fmtMb(taskTotal)}）`, `最高占用项：${lead}，如任务已结束可前往进程页清理。`, '查看任务', 'processes', { actionType: 'tab', actionPart: 'task' });
+  const taskList = snap.session_tasks?.items || [];
+  const topTask = taskList[0];
+  if (taskTotal >= taskWarn) {
+    const isCrit = taskTotal >= taskCrit;
+    const lead = topTask ? `${topTask.name}（${fmtAlertMb(topTask.mem_mb)}）` : fmtAlertMb(taskTotal);
+    const taskItems: HealthAlertSubItem[] = taskList.slice(0, 3).map(it => ({
+      title: it.name,
+      meta: fmtAlertMb(it.mem_mb),
+      sub: `${it.project_name || '会话子进程'} · PID ${it.pid}`,
+      tone: it.mem_mb >= 1024 ? 'crit' : 'warn'
+    }));
+    addAlert(
+      isCrit ? 'critical' : 'warn',
+      isCrit ? `会话后台任务内存过高（共 ${fmtAlertMb(taskTotal)}）` : `会话后台任务内存偏高（共 ${fmtAlertMb(taskTotal)}）`,
+      isCrit ? `最高占用项：${lead}，可在进程页终止不再需要的构建或服务子进程。` : `最高占用项：${lead}，如任务已结束可前往进程页清理。`,
+      '查看任务',
+      'processes',
+      {
+        actionType: 'tab',
+        actionPart: 'task',
+        metrics: [
+          { label: '任务总占', value: fmtAlertMb(taskTotal), tone: isCrit ? 'crit' : 'warn' },
+          { label: '运行任务', value: `${snap.session_tasks?.count || taskList.length} 个` }
+        ],
+        items: taskItems.length > 0 ? taskItems : undefined
+      }
+    );
   }
 
   const status = criticals.length > 0 ? 'CRITICAL' : (warnings.length > 0 ? 'WARN' : 'HEALTHY');

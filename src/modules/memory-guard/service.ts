@@ -3,9 +3,11 @@ import { appendFileSync, existsSync, readFileSync, statSync, writeFileSync } fro
 import { join } from 'node:path';
 import type { SharedCdpHub } from '../../core/cdp-hub.ts';
 import { atomicWriteJson } from '../../core/config.ts';
+import { readConversationSummaryIndex } from '../../core/conv-summary-index.ts';
 import { maybeTrimHeap } from '../../core/heap-trim.ts';
 import {
   ALERTS_LOG_PATH,
+  ANTIGRAVITY_DIR,
   ARCHIVE_BRAIN_DIR,
   ARCHIVE_CLI_DB_DIR,
   ARCHIVE_DIR,
@@ -27,6 +29,7 @@ import {
 import type { ConfigStore, MemoryGuardConfig } from '../../types/config.ts';
 import type { MemorySnapshot, ProcessInfo } from '../../types/memory.ts';
 import { collectSystemSnapshot, computeGrowthSlopeMbPerHour } from './collector.ts';
+import { evaluateHealth, type EvaluateHealthExtras } from './health-eval.ts';
 import { runSafeMemoryRelief } from './relieve.ts';
 import {
   archiveIdleBrainPngs,
@@ -68,6 +71,7 @@ export function createMemoryGuardModule({
   let latestProcs: ProcessInfo[] = [];
   let latestProjectServicePids = new Set<number>();
   let latestHotspots: ReturnType<typeof scanFdHotspots> | null = null;
+  let latestHotspotsAt = 0;
   let history: MetricHistoryPoint[] = [];
   let pollTimer: ReturnType<typeof setInterval> | null = null;
   let healTimer: ReturnType<typeof setTimeout> | null = null;
@@ -182,8 +186,23 @@ export function createMemoryGuardModule({
       delete cleanSnap._projectServicePids;
       appendMetricPoint(cleanSnap, cfg.memory);
       cleanSnap.growth_mb_per_hour = computeGrowthSlopeMbPerHour(history);
-      if (includeHotspots || !latestHotspots) latestHotspots = scanFdHotspots(archivePaths, cfg.memory);
+      const fdWarnLine = Number(cfg.memory.lsFdsWarn || 3000);
+      const needsFreshHotspots = includeHotspots || !latestHotspots
+        || (Date.now() - latestHotspotsAt >= 60_000 && Boolean(cleanSnap.language_server && cleanSnap.language_server.total_fds >= fdWarnLine * 0.85));
+      if (needsFreshHotspots) {
+        latestHotspots = scanFdHotspots(archivePaths, cfg.memory);
+        latestHotspotsAt = Date.now();
+      }
       if (includePages && cdpHub) cleanSnap.renderer_pages = await cdpHub.inspectRendererHeaps();
+      const health = evaluateHealth(cleanSnap, cfg.memory, cfg.selfMemWarnMb, {
+        hotspots: latestHotspots,
+        convSummaryMap: readConversationSummaryIndex(ANTIGRAVITY_DIR, Date.now(), 320),
+        rendererPages: (cleanSnap.renderer_pages || null) as EvaluateHealthExtras['rendererPages']
+      });
+      cleanSnap.status = health.status;
+      cleanSnap.warnings = health.warnings;
+      cleanSnap.criticals = health.criticals;
+      cleanSnap.alert_details = health.alert_details;
       latestSnapshot = cleanSnap;
       maybeTrimHeap(20, 45_000);
       return cleanSnap;
@@ -249,6 +268,7 @@ export function createMemoryGuardModule({
         maybeNotify(mem, 'warn', 'Keel 内存守护', '资源占用提醒', msg);
       }
       latestHotspots = scanFdHotspots(archivePaths, mem);
+      latestHotspotsAt = Date.now();
       await refresh();
     }
     return result;
@@ -316,12 +336,14 @@ export function createMemoryGuardModule({
     },
     getHotspots() {
       latestHotspots = scanFdHotspots(archivePaths, configStore.get().memory);
+      latestHotspotsAt = Date.now();
       return latestHotspots;
     },
     getArchives: () => listArchives(archivePaths),
     async archiveConversation(conversationId: string) {
       const res = await archiveIdleBrainPngs(archivePaths, configStore.get().memory, { conversationId, forceThreshold: true });
       latestHotspots = scanFdHotspots(archivePaths, configStore.get().memory);
+      latestHotspotsAt = Date.now();
       if (res.length > 0) appendAlert('ACTION', `手动归档会话 ${conversationId.slice(0, 12)} 的 ${res[0].pngCount} 张截图 (${res[0].sizeMb} MB)`);
       return { ok: res.length > 0, archived: res };
     },
@@ -330,6 +352,7 @@ export function createMemoryGuardModule({
       if (res.ok) {
         appendAlert('ACTION', `还原归档 ${archiveId} (${res.restoredCount} 文件)`);
         latestHotspots = scanFdHotspots(archivePaths, configStore.get().memory);
+        latestHotspotsAt = Date.now();
       }
       return res;
     },

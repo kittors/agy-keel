@@ -31,6 +31,7 @@ export function renderAuxClientUtilsScript(clientBootJson: string): string {
     '  let collapsedGroups = new Set();',
     '  let alertExpanded = false;',
     '  let lastAlertSig = "";',
+    '  let lastExpandedAlertDetails = null;',
     '  let lastUsageRenderSig = "";',
     '  let lastQuotaRenderSig = "";',
     '  let pollInFlight = false;',

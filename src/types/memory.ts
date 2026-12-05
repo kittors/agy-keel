@@ -168,6 +168,27 @@ export interface SidecarProcessInfo {
   restartable: boolean;
 }
 
+export interface HealthAlertMetric {
+  label: string;
+  value: string;
+  tone?: 'ok' | 'warn' | 'crit';
+}
+
+export interface HealthAlertSubItem {
+  title: string;
+  meta: string;
+  sub?: string;
+  tone?: 'warn' | 'crit';
+}
+
+export interface HealthAlertSecondaryAction {
+  label: string;
+  actionType: string;
+  actionTarget?: string;
+  actionCat?: string;
+  actionPart?: string;
+}
+
 export interface HealthAlertDetail {
   level: 'warn' | 'critical';
   title: string;
@@ -178,6 +199,9 @@ export interface HealthAlertDetail {
   actionPart?: string;
   actionCat?: string;
   actionPid?: number;
+  metrics?: HealthAlertMetric[];
+  items?: HealthAlertSubItem[];
+  secondaryAction?: HealthAlertSecondaryAction;
 }
 
 export interface MemorySnapshot {

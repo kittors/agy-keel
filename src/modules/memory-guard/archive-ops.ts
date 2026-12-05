@@ -110,7 +110,11 @@ export function scanFdHotspots(
       } catch {}
     }
   }
-  brainHotspots.sort((a, b) => b.pngCount - a.pngCount);
+  brainHotspots.sort((a, b) => {
+    if (a.eligible !== b.eligible) return a.eligible ? -1 : 1;
+    return b.sizeMb - a.sizeMb || b.pngCount - a.pngCount;
+  });
+  const eligibleBrains = brainHotspots.filter(h => h.eligible);
 
   let cliDbCount = 0;
   let cliTotalMb = 0;
@@ -140,7 +144,9 @@ export function scanFdHotspots(
 
   return {
     brainHotspots: brainHotspots.slice(0, 20),
-    eligibleBrainCount: brainHotspots.filter(h => h.eligible).length,
+    eligibleBrainCount: eligibleBrains.length,
+    eligibleBrainPngCount: eligibleBrains.reduce((sum, h) => sum + h.pngCount, 0),
+    eligibleBrainMb: Number(eligibleBrains.reduce((sum, h) => sum + h.sizeMb, 0).toFixed(1)),
     cliDbCount,
     cliTotalMb,
     staleCliDbsCount: staleCliDbs.length,
