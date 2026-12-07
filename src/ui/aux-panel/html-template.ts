@@ -161,15 +161,15 @@ export function renderAuxPanelTemplate(params: AuxTemplateParams): string {
         </div>
 
         <div class="mg-actions">
-          <button id="btn-reload-hub" type="button" class="sn-btn sn-primary" data-tip="关闭后台闲置预览页并重载主界面，清空 Blink/Skia 渲染缓存（不断后台会话与任务）">
-            <span class="sn-txt">重载界面释放</span>
-            <span class="mg-busy-layer">${loaderArc}<span>重载中</span></span>
+          <button id="btn-silent-purge" type="button" class="sn-btn sn-primary" data-tip="销毁后台僵尸与重复预览页并做主窗口压力清扫（不刷新主界面、不重启应用、任务零中断）">
+            <span class="sn-txt">无感释放内存</span>
+            <span class="mg-busy-layer">${loaderArc}<span>释放中</span></span>
             <span class="mg-ok-layer">${icons.check}<span class="mg-ok-txt">已释放</span></span>
           </button>
-          <button id="btn-restart-app" type="button" class="sn-btn sn-secondary" data-tip="平滑重启 Antigravity 与核心引擎，释放数 GB 引擎内存与泄漏句柄并生效新限额">
-            <span class="sn-txt">重启应用释放</span>
-            <span class="mg-busy-layer">${loaderMatrix}<span>重启中</span></span>
-            <span class="mg-ok-layer">${icons.check}<span class="mg-ok-txt">重启中</span></span>
+          <button id="btn-reload-hub" type="button" class="sn-btn sn-secondary" data-tip="进一步重载主界面清空残留渲染缓存（不重启核心引擎、不断后台会话）">
+            <span class="sn-txt">重载界面</span>
+            <span class="mg-busy-layer">${loaderMatrix}<span>重载中</span></span>
+            <span class="mg-ok-layer">${icons.check}<span class="mg-ok-txt">已重载</span></span>
           </button>
         </div>
         </div>

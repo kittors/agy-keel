@@ -48,6 +48,14 @@ export async function handleMemoryAndSpotlightRoutes(ctx: RouteContext): Promise
     return true;
   }
 
+  if (method === 'POST' && url.pathname === '/api/memory/purge-silent') {
+    const body = await readJsonBody(req);
+    const memMod = ctx.getMemoryGuard();
+    const out = memMod ? await memMod.purgeMemorySilently({ includeLocalPreviews: body.includeLocalPreviews !== false }) : { ok: false, error: '模块未启用' };
+    sendJson(res, out.ok ? 200 : 400, out);
+    return true;
+  }
+
   if (method === 'POST' && url.pathname === '/api/memory/reload-hub') {
     const body = await readJsonBody(req);
     const memMod = ctx.getMemoryGuard();

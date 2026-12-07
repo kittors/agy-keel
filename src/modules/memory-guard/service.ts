@@ -32,6 +32,7 @@ import {
   type MetricHistoryPoint
 } from './history-log.ts';
 import { runSafeMemoryRelief } from './relieve.ts';
+import { purgeMemorySilentlyOp, reloadInterfaceToFreeMemoryOp } from './ui-memory-ops.ts';
 import {
   archiveIdleBrainPngs,
   archiveStaleCliDbs,
@@ -143,7 +144,10 @@ export function createMemoryGuardModule({
       cleanSnap.growth_mb_per_hour = computeGrowthSlopeMbPerHour(history);
       if (includeHotspots) await refreshHotspots();
       else if (running && latestHotspotsAt > 0 && Date.now() - latestHotspotsAt >= 180_000) void refreshHotspots().catch(() => {});
-      if (includePages && cdpHub) cleanSnap.renderer_pages = await cdpHub.inspectRendererHeaps();
+      if (cdpHub) {
+        cleanSnap.closable_webviews = await cdpHub.inspectClosableWebviews().catch(() => undefined);
+        if (includePages) cleanSnap.renderer_pages = await cdpHub.inspectRendererHeaps();
+      }
       applyHealth(cleanSnap, cfg);
       latestSnapshot = cleanSnap;
       maybeTrimHeap(20, 45_000);
@@ -196,6 +200,10 @@ export function createMemoryGuardModule({
     }
 
     if (!fast) {
+      if (cdpHub) {
+        const deduped = await cdpHub.dedupeZombieWebviews().catch(() => ({ ok: false, closedCount: 0, closedTitles: [] as string[] }));
+        if (deduped.closedCount > 0) appendAlert('HEAL', `自动去重释放 ${deduped.closedCount} 个重复后台预览页`);
+      }
       if (snap?.criticals?.length) {
         const msg = snap.criticals.join('；');
         appendAlert('CRITICAL', msg);
@@ -274,36 +282,11 @@ export function createMemoryGuardModule({
       if (res.ok && res.closedCount > 0) appendAlert('ACTION', `清理 ${res.closedCount} 个后台闲置预览页`);
       return res;
     },
-    async reloadInterfaceToFreeMemory({ includeLocalPreviews = true } = {}) {
-      if (!cdpHub) return { ok: false, error: '未连接调试通道' };
-      const before = latestSnapshot || await refresh({ includeHotspots: false });
-      const beforeRenGpuMb = Number(before?.renderers?.total_mb || 0) + Number(before?.gpu_mb || 0);
-      const closedRes = await cdpHub.closeIdleExternalWebviews({ includeLocalPreviews }).catch(() => ({ ok: false, closedCount: 0, closedTitles: [] as string[] }));
-      const reloadRes = await cdpHub.reloadHubPages();
-      if (!reloadRes.ok && (closedRes.closedCount || 0) === 0) {
-        return { ok: false, error: reloadRes.error || '界面重载失败' };
-      }
-      await new Promise(resolve => setTimeout(resolve, 2200));
-      const after = await refresh({ includeHotspots: false });
-      const afterRenGpuMb = Number(after?.renderers?.total_mb || 0) + Number(after?.gpu_mb || 0);
-      const freedMb = Math.max(0, Number((beforeRenGpuMb - afterRenGpuMb).toFixed(1)));
-      const parts: string[] = [];
-      if (closedRes.closedCount > 0) parts.push(`关闭 ${closedRes.closedCount} 个后台预览页`);
-      if (reloadRes.reloadedCount > 0) parts.push('已重载主界面清空渲染缓存');
-      if (freedMb >= 10) parts.push(`界面与图形内存下降 ${freedMb >= 1024 ? `${(freedMb / 1024).toFixed(2)} GB` : `${Math.round(freedMb)} MB`}`);
-      const summary = `${parts.join(' · ') || '界面缓存已重置'}（后台任务与核心引擎零中断）`;
-      appendAlert('ACTION', summary);
-      return {
-        ok: true,
-        closedCount: closedRes.closedCount || 0,
-        closedTitles: closedRes.closedTitles || [],
-        reloadedCount: reloadRes.reloadedCount || 0,
-        beforeRenGpuMb: Number(beforeRenGpuMb.toFixed(1)),
-        afterRenGpuMb: Number(afterRenGpuMb.toFixed(1)),
-        freedMb,
-        snapshot: after,
-        summary
-      };
+    async reloadInterfaceToFreeMemory(opts: { includeLocalPreviews?: boolean } = {}) {
+      return reloadInterfaceToFreeMemoryOp({ cdpHub, getLatestSnapshot: () => latestSnapshot, refresh, appendAlert }, opts);
+    },
+    async purgeMemorySilently(opts: { includeLocalPreviews?: boolean } = {}) {
+      return purgeMemorySilentlyOp({ cdpHub, getLatestSnapshot: () => latestSnapshot, refresh, appendAlert }, opts);
     },
     async getHotspots({ refresh: forceRefresh = false } = {}) {
       if (!forceRefresh && latestHotspots) {

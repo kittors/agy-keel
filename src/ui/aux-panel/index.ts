@@ -9,6 +9,7 @@ import {
 import { renderAuxClientBootstrapScript } from './client-bootstrap.ts';
 import { renderAuxClientDatePickerScript } from './client-datepicker.ts';
 import { renderAuxClientInteractionsScript } from './client-interactions.ts';
+import { renderAuxClientMonitorActionsScript } from './client-monitor-actions.ts';
 import { renderAuxClientMonitorScript } from './client-monitor.ts';
 import { renderAuxClientMotionScript } from './client-motion.ts';
 import { renderAuxClientProcessesCardsScript } from './client-processes-cards.ts';
@@ -97,6 +98,7 @@ export function renderAuxPanelHtml({
     renderAuxClientSkeletonsScript(),
     renderAuxClientInteractionsScript(),
     renderAuxClientDatePickerScript(),
+    renderAuxClientMonitorActionsScript(),
     renderAuxClientMonitorScript(),
     renderAuxClientProcessesCardsScript(),
     renderAuxClientProcessesScript(),

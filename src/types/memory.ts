@@ -238,6 +238,13 @@ export interface MemorySnapshot {
   alert_details: HealthAlertDetail[];
   growth_mb_per_hour?: number;
   renderer_pages?: Record<string, unknown>;
+  closable_webviews?: {
+    count: number;
+    duplicate_count: number;
+    external_count: number;
+    local_count: number;
+    titles: string[];
+  };
   _rawProcs?: ProcessInfo[];
   _projectServicePids?: number[];
 }

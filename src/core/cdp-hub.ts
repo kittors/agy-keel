@@ -1,4 +1,9 @@
 import {
+  dedupeZombieWebviewsOnCdp,
+  runSilentMemoryPurgeOnCdp,
+  summarizeClosableWebviews
+} from './cdp-memory-purge.ts';
+import {
   buildPluginSidecarBaseUrl, classifyPageTarget, closeIdleExternalFromList, closeWebviewFromList,
   humanizePageTarget, isClosableWebviewTarget, isHubPageTarget, isLocalPreviewTarget,
   listCdpTargets, probeCdpTargets, readDevToolsPort, reloadHubPagesFromList, withCdpSession
@@ -374,18 +379,12 @@ export function createSharedCdpHub({
     inspectRendererHeaps,
     inspectUserQuota,
     triggerGentleGc,
-    closeWebviewTarget: async ({ targetId }: { targetId?: string | null } = {}) => {
-      const { available, port, targets } = await listPages();
-      return available ? closeWebviewFromList(port, targets, targetId) : { ok: false, error: '未连接调试通道' };
-    },
-    closeIdleExternalWebviews: async (opts: { includeLocalPreviews?: boolean } = {}) => {
-      const { available, port, targets } = await listPages();
-      return available ? closeIdleExternalFromList(port, targets, opts) : { ok: false, closedCount: 0, closedTitles: [] as string[], error: '未连接调试通道' };
-    },
-    reloadHubPages: async () => {
-      const { available, port, targets } = await listPages();
-      return available ? reloadHubPagesFromList(port, targets) : { ok: false, reloadedCount: 0, titles: [] as string[], error: '未连接调试通道' };
-    },
+    closeWebviewTarget: async ({ targetId }: { targetId?: string | null } = {}) => { const p = await listPages(); return p.available ? closeWebviewFromList(p.port, p.targets, targetId) : { ok: false, error: '未连接调试通道' }; },
+    closeIdleExternalWebviews: async (opts: { includeLocalPreviews?: boolean } = {}) => { const p = await listPages(); return p.available ? closeIdleExternalFromList(p.port, p.targets, opts) : { ok: false, closedCount: 0, closedTitles: [] as string[], error: '未连接调试通道' }; },
+    reloadHubPages: async () => { const p = await listPages(); return p.available ? reloadHubPagesFromList(p.port, p.targets) : { ok: false, reloadedCount: 0, titles: [] as string[], error: '未连接调试通道' }; },
+    runSilentMemoryPurge: async (opts: { includeLocalPreviews?: boolean } = {}) => { const p = await listPages(); return p.available ? runSilentMemoryPurgeOnCdp(p.port, p.targets, opts) : { ok: false, purgedWebviews: 0, purgedTitles: [] as string[], sweptTargets: 0, jsReclaimedMb: 0, nodesReclaimed: 0, error: '未连接调试通道' }; },
+    dedupeZombieWebviews: async () => { const p = await listPages(); return p.available ? dedupeZombieWebviewsOnCdp(p.port, p.targets) : { ok: false, closedCount: 0, closedTitles: [] as string[] }; },
+    inspectClosableWebviews: async () => { const p = await listPages(); return p.available ? summarizeClosableWebviews(p.targets) : { count: 0, duplicate_count: 0, external_count: 0, local_count: 0, titles: [] as string[] }; },
     syncClientBundle,
     startSyncLoop,
     stopSyncLoop,

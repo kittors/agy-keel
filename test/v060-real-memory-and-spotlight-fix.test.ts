@@ -45,11 +45,13 @@ test('parseLsLsofOutput tracks open_conv_db_count and evaluateHealth replaces pl
   assert.equal(renAlert?.actionType, 'reload-hub');
   assert.equal(renAlert?.actionLabel, '重载界面释放');
 
-  const html = renderAuxPanelHtml({ authToken: 'tok', version: '0.6.0', initialTab: 'monitor' });
+  const html = renderAuxPanelHtml({ authToken: 'tok', version: '0.7.0', initialTab: 'monitor' });
+  assert.ok(html.includes('id="btn-silent-purge"'));
   assert.ok(html.includes('id="btn-reload-hub"'));
-  assert.ok(html.includes('id="btn-restart-app"'));
+  assert.ok(html.includes('/api/memory/purge-silent'));
   assert.ok(html.includes('/api/memory/reload-hub'));
   assert.ok(html.includes('/api/memory/restart-app'));
+  assert.ok(html.includes('isPanelVisible'));
   assert.ok(html.includes('isHibernated'));
 });
 

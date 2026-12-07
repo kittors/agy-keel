@@ -31,18 +31,22 @@ export function evaluateHealth(
 ): { status: 'HEALTHY' | 'WARN' | 'CRITICAL'; warnings: string[]; criticals: string[]; alert_details: HealthAlertDetail[] } {
   const warnings: string[] = [];
   const criticals: string[] = [];
-  const alertDetails: HealthAlertDetail[] = [];
+  const alertEntries: Array<{ weight: number; detail: HealthAlertDetail }> = [];
   const addAlert = (
     level: 'warn' | 'critical',
     title: string,
     detail: string,
     actionLabel: string,
     actionTarget: string,
-    extra: Partial<HealthAlertDetail> | null = null
+    extra: Partial<HealthAlertDetail> | null = null,
+    weight = 0
   ) => {
     if (level === 'critical') criticals.push(title);
     else warnings.push(title);
-    alertDetails.push({ level, title, detail, actionLabel, actionTarget, ...(extra || {}) });
+    alertEntries.push({
+      weight: (level === 'critical' ? 100_000 : 0) + weight,
+      detail: { level, title, detail, actionLabel, actionTarget, ...(extra || {}) }
+    });
   };
 
   const ls = snap.language_server;
@@ -72,9 +76,13 @@ export function evaluateHealth(
     const withinActiveLimitAndCooling = activeLimitMb > 0
       && ls.mem_mb < activeLimitMb * 0.85
       && (isFalling || ls.mem_mb < activeLimitMb * 0.72);
-    // GOMEMLIMIT 为 Go 堆软上限，稳态叠加 SQLite 缓存与压缩页略超 10~15% 属限额正常工作区间，避免假红误报
-    const effLsWarn = activeLimitMb > 0 && isSteady ? Math.max(lsMemWarn, Math.round(activeLimitMb * 1.15)) : lsMemWarn;
-    const effLsCrit = activeLimitMb > 0 && isSteady ? Math.max(lsMemCrit, Math.round(activeLimitMb * 1.45)) : lsMemCrit;
+    // GOMEMLIMIT 仅约束 Go 堆，稳态下叠加不可避免的 SQLite C/CGO 缓存（~500-700 MB）属限额正常稳态，避免对已控稳的 2 GB 引擎误报逼重启
+    const effLsWarn = activeLimitMb > 0 && isSteady
+      ? Math.max(lsMemWarn, Math.round(activeLimitMb + Math.max(700, activeLimitMb * 0.35)))
+      : lsMemWarn;
+    const effLsCrit = activeLimitMb > 0 && isSteady
+      ? Math.max(lsMemCrit, Math.round(activeLimitMb * 1.45 + 600))
+      : lsMemCrit;
     const limitMismatchHint = activeLimitMb > 0 && cfgLimitMb > 0 && activeLimitMb !== cfgLimitMb
       ? ` 当前进程沿用旧限额 ${(activeLimitMb / 1024).toFixed(1).replace(/\.0$/, '')} GB，重启后立刻生效新限额 ${(cfgLimitMb / 1024).toFixed(1).replace(/\.0$/, '')} GB。`
       : (!ls.has_gomemlimit ? ' 当前核心引擎未注入启动器内存上限（Go 进程无法由外部强制 GC），建议配置限额并重启生效。' : '');
@@ -82,7 +90,7 @@ export function evaluateHealth(
     if (ls.mem_mb >= effLsCrit || (ls.mem_mb >= effLsWarn && !withinActiveLimitAndCooling)) {
       const isCrit = ls.mem_mb >= effLsCrit;
       const estFreeGb = Math.max(0.5, (ls.mem_mb - 600) / 1024).toFixed(1).replace(/\.0$/, '');
-      const dbHint = (ls.open_conv_db_count || 0) >= 20 ? `并常驻打开 ${ls.open_conv_db_count} 个历史库` : '';
+      const dbHint = (ls.open_conv_db_count || 0) >= 20 ? ` 并常驻打开 ${ls.open_conv_db_count} 个历史库` : '';
       addAlert(
         isCrit ? 'critical' : 'warn',
         isCrit ? `核心引擎内存过高（${Math.round(ls.mem_mb)} MB）` : `核心引擎内存偏高（${Math.round(ls.mem_mb)} MB）`,
@@ -94,7 +102,8 @@ export function evaluateHealth(
           actionPart: 'ls',
           metrics: buildLsMemMetrics(ls, isCrit, activeLimitMb, growth),
           secondaryAction: { label: '查看进程', actionType: 'tab', actionTarget: 'processes', actionPart: 'ls' }
-        }
+        },
+        Math.round(ls.mem_mb)
       );
     }
 
@@ -176,7 +185,16 @@ export function evaluateHealth(
     });
   }
 
-  if ((snap.renderers?.max_mb || 0) >= rendererWarn) {
+  const renTotalMb = Number(snap.renderers?.total_mb || 0);
+  const renMaxMb = Number(snap.renderers?.max_mb || 0);
+  const gpuMb = Number(snap.gpu_mb || 0);
+  const closable = snap.closable_webviews;
+  const closableCount = Number(closable?.count || 0);
+  const dupWebviews = Number(closable?.duplicate_count || 0);
+  const renGpuTotalMb = renTotalMb + gpuMb;
+
+  if (renMaxMb >= rendererWarn || (renTotalMb >= rendererWarn && closableCount >= 1) || closableCount >= 3 || dupWebviews >= 1) {
+    const canSilentPurge = closableCount >= 1;
     const topPages = [...(rendererPages?.pages || [])]
       .filter(p => Number(p.usedMb || 0) > 0)
       .sort((a, b) => Number(b.usedMb || 0) - Number(a.usedMb || 0))
@@ -187,17 +205,43 @@ export function evaluateHealth(
         sub: p.domNodes ? `DOM ${fmtAlertInt(p.domNodes)} 节点` : undefined,
         tone: Number(p.usedMb || 0) >= 180 ? 'warn' : undefined
       }));
-    addAlert('warn', `单个界面窗口内存偏高（${Math.round(snap.renderers?.max_mb || 0)} MB）`, '长对话累积了大量 Blink/Skia 渲染与解码图片缓存（普通 GC 无法回收），重载主界面并清理后台预览页可立降数百 MB 且不断后台任务。', '重载界面释放', 'reload-hub', {
-      actionType: 'reload-hub',
-      actionPart: 'ren',
-      metrics: [
-        { label: '单窗最高', value: fmtAlertMb(snap.renderers?.max_mb || 0), tone: 'warn' },
-        { label: '窗口总计', value: fmtAlertMb(snap.renderers?.total_mb || 0) },
-        { label: '窗口进程', value: `${snap.renderers?.count || 0} 个` }
-      ],
-      items: topPages.length > 0 ? topPages : undefined,
-      secondaryAction: { label: '查看页面', actionType: 'tab', actionTarget: 'processes', actionPart: 'ren' }
-    });
+    const zombieItems: HealthAlertSubItem[] = topPages.length > 0
+      ? topPages
+      : (closable?.titles || []).slice(0, 3).map(t => ({
+          title: t,
+          meta: '可安全清理',
+          sub: '后台驻留网页/预览页 · 不断任务',
+          tone: 'warn'
+        }));
+    const renMetrics: HealthAlertMetric[] = [
+      { label: '界面进程', value: fmtAlertMb(renTotalMb || renMaxMb), tone: 'warn' },
+      { label: '单窗最高', value: fmtAlertMb(renMaxMb) }
+    ];
+    if (gpuMb >= 256) renMetrics.push({ label: '图形显存', value: fmtAlertMb(gpuMb), tone: gpuMb >= 1024 ? 'warn' : undefined });
+    if (closableCount > 0) renMetrics.push({ label: '可清后台页', value: `${closableCount} 个`, tone: 'ok' });
+    if (dupWebviews > 0) renMetrics.push({ label: '重复副本', value: `${dupWebviews} 个`, tone: 'warn' });
+
+    const title = canSilentPurge
+      ? `界面与后台网页内存偏高（${fmtAlertMb(renTotalMb || renMaxMb)} · ${closableCount} 个可清）`
+      : `单个界面窗口内存偏高（${Math.round(renMaxMb)} MB）`;
+    const detail = canSilentPurge
+      ? `后台挂着 ${closableCount} 个内嵌网页/预览页${dupWebviews > 0 ? `（含 ${dupWebviews} 个重复副本）` : ''}并推高渲染与 GPU 显存，点击「无感释放」可直接销毁后台网页并做压力清扫（不刷新主界面、不重启应用、任务零中断）。`
+      : '长对话累积了大量 Blink/Skia 渲染与解码图片缓存（普通 GC 无法回收），重载主界面可立降数百 MB 且不断后台任务。';
+    addAlert(
+      'warn',
+      title,
+      detail,
+      canSilentPurge ? '无感释放' : '重载界面释放',
+      canSilentPurge ? 'purge-silent' : 'reload-hub',
+      {
+        actionType: canSilentPurge ? 'purge-silent' : 'reload-hub',
+        actionPart: 'ren',
+        metrics: renMetrics,
+        items: zombieItems.length > 0 ? zombieItems : undefined,
+        secondaryAction: { label: '查看页面', actionType: 'tab', actionTarget: 'processes', actionPart: 'ren' }
+      },
+      Math.round(renGpuTotalMb + closableCount * 350)
+    );
   }
 
   for (const s of snap.sidecars || []) {
@@ -219,16 +263,19 @@ export function evaluateHealth(
   }
 
   if ((snap.swap?.used_mb || 0) >= swapWarn) {
-    const preferReload = (snap.renderers?.total_mb || 0) >= 1200 && (ls?.mem_mb || 0) < lsMemWarn;
-    addAlert('warn', `系统虚拟内存占用偏高（${Math.round(snap.swap?.used_mb || 0)} MB）`, '物理内存吃紧导致系统写入较多磁盘交换区，可重载主界面清理渲染缓存或空闲时重启应用释放数 GB 内存。', preferReload ? '重载界面释放' : '重启应用释放', preferReload ? 'reload-hub' : 'restart-app', {
-      actionType: preferReload ? 'reload-hub' : 'restart-app',
+    const hasZombies = closableCount >= 1;
+    const preferReload = !hasZombies && renTotalMb >= 1200 && (ls?.mem_mb || 0) < lsMemWarn;
+    const swapActType = hasZombies ? 'purge-silent' : (preferReload ? 'reload-hub' : 'restart-app');
+    const swapActLabel = hasZombies ? '无感释放' : (preferReload ? '重载界面释放' : '重启应用释放');
+    addAlert('warn', `系统虚拟内存占用偏高（${Math.round(snap.swap?.used_mb || 0)} MB）`, hasZombies ? `物理内存吃紧并写入较多磁盘交换区，可先无感清理后台 ${closableCount} 个网页并做压力清扫（不刷新主界面、任务零中断）。` : '物理内存吃紧导致系统写入较多磁盘交换区，可重载主界面清理渲染缓存或空闲时重启应用释放数 GB 内存。', swapActLabel, swapActType, {
+      actionType: swapActType,
       actionPart: 'sc',
       metrics: [
         { label: '已用交换', value: fmtAlertMb(snap.swap?.used_mb || 0), tone: 'warn' },
         { label: '总交换区', value: fmtAlertMb(snap.swap?.total_mb || 0) },
         { label: '应用总占', value: fmtAlertMb(snap.ag_total_mb || 0) }
       ]
-    });
+    }, 500);
   }
 
   if (snap.hooks_health && !snap.hooks_health.ok) {
@@ -265,6 +312,8 @@ export function evaluateHealth(
     );
   }
 
+  alertEntries.sort((a, b) => b.weight - a.weight);
+  const alertDetails = alertEntries.map(e => e.detail);
   const status = criticals.length > 0 ? 'CRITICAL' : (warnings.length > 0 ? 'WARN' : 'HEALTHY');
   return { status, warnings, criticals, alert_details: alertDetails };
 }
