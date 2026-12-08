@@ -62,9 +62,9 @@ export function splitBilingualReleaseNotes(rawBody: unknown): { zh: string; en: 
     return { zh: zh || en || text, en: en || zh || text };
   }
 
-  // 兼容无闭合标签的 <!-- lang:zh --> ... <!-- lang:en --> 分段格式
-  const zhMarker = /<!--\s*lang:zh\s*-->/i.exec(text);
-  const enMarker = /<!--\s*lang:en\s*-->/i.exec(text);
+  // 兼容无闭合标签的独占一行 <!-- lang:zh --> ... <!-- lang:en --> 分段格式（忽略行内正文提及）
+  const zhMarker = /^[ \t]*<!--\s*lang:zh\s*-->[ \t]*$/im.exec(text);
+  const enMarker = /^[ \t]*<!--\s*lang:en\s*-->[ \t]*$/im.exec(text);
   if (zhMarker && enMarker) {
     const stripEnd = (s: string) => s.replace(/<!--\s*\/lang:(?:zh|en)\s*-->/gi, '').trim();
     if (zhMarker.index < enMarker.index) {

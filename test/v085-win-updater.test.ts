@@ -85,7 +85,7 @@ test('splitBilingualReleaseNotes splits unclosed <!-- lang:zh --> / <!-- lang:en
   const body = [
     '<!-- lang:zh -->',
     '### 本次优化（v0.8.4）',
-    '- 移除极端重启按钮',
+    '- 移除极端重启按钮，并兼容行内提及 `<!-- lang:en -->` 的文案不被误切',
     '',
     '<!-- lang:en -->',
     '### Improvements (v0.8.4)',
@@ -93,9 +93,11 @@ test('splitBilingualReleaseNotes splits unclosed <!-- lang:zh --> / <!-- lang:en
   ].join('\n');
   const split = splitBilingualReleaseNotes(body);
   assert.ok(split.zh.includes('本次优化'));
+  assert.ok(split.zh.includes('不被误切'));
   assert.ok(!split.zh.includes('Improvements'));
   assert.ok(split.en.includes('Improvements'));
   assert.ok(!split.en.includes('本次优化'));
+  assert.ok(!split.en.includes('不被误切'));
 });
 
 test('Windows updater spawn options enforce windowsHide and ELECTRON_RUN_AS_NODE without cmd timeout', () => {
