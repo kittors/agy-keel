@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { CUSTOM_CSS_PATH, PASTE_ATTACHMENT_DIR } from '../core/paths.ts';
-import { loadFullZhDict } from '../modules/workspace/i18n/index.ts';
+import { loadFullZhDict, loadFullZhTemplates } from '../modules/workspace/i18n/index.ts';
 import { readManagedRulesStatus } from '../modules/workspace/rules-manager.ts';
 import { askBtwSideChat, translateText } from '../modules/workspace/translator.ts';
 import { readJsonBody, readRawBuffer, sendJson } from './http-utils.ts';
@@ -92,11 +92,18 @@ export async function handleUxRoutes(ctx: RouteContext): Promise<boolean> {
   if (method === 'GET' && url.pathname === '/api/i18n/dict') {
     const cfg = ctx.configStore.get();
     if (!cfg.modules.i18n || cfg.language === 'en-US') {
-      sendJson(res, 200, { ok: true, count: 0, dict: {} });
+      sendJson(res, 200, { ok: true, count: 0, dict: {}, templateCount: 0, templates: [] });
       return true;
     }
     const dict = loadFullZhDict();
-    sendJson(res, 200, { ok: true, count: Object.keys(dict).length, dict });
+    const templates = loadFullZhTemplates();
+    sendJson(res, 200, {
+      ok: true,
+      count: Object.keys(dict).length,
+      dict,
+      templateCount: templates.length,
+      templates
+    });
     return true;
   }
 

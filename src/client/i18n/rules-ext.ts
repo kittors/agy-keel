@@ -23,6 +23,10 @@ if (keelI18nApi) {
   };
 
   const RULES: Rule[] = [
+    [/^Show\s+(\d+)\s+More$/i, m => `展开其余 ${m[1]} 项`],
+    [/^(?:Show|See)\s+all\s*\((\d+)\)$/i, m => `查看全部 (${m[1]})`],
+    [/^Thought for\s+(.+)$/i, m => `思考用时 ${m[1]}`],
+    [/^Worked for\s+(.+)$/i, m => `用时 ${m[1]}`],
     [/^(\d+)\s+tasks?\s+running$/i, m => `${m[1]} 个任务运行中`],
     [/^(\d+)\s+files?\s+changed$/i, m => `已修改 ${m[1]} 个文件`],
     [/^(\d+)\s+subagents?\s+running$/i, m => `${m[1]} 个子代理运行中`],
@@ -204,5 +208,113 @@ if (keelI18nApi) {
     }]
   ];
 
+  interface CompiledTpl {
+    re: RegExp;
+    zh: string;
+    slots: number[];
+    attrOnly: boolean;
+    score: number;
+  }
+  const tplBuckets: Record<string, CompiledTpl[]> = {};
+  const tplWild: CompiledTpl[] = [];
+  const tplCache = new Map<string, string | null>();
+  const escRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+  const compileTemplates = (pairs: Array<readonly [string, string]>): void => {
+    for (const k in tplBuckets) delete tplBuckets[k];
+    tplWild.length = 0;
+    tplCache.clear();
+    const list: Array<{ bKey: string; item: CompiledTpl }> = [];
+    for (const pair of pairs) {
+      if (!Array.isArray(pair) || typeof pair[0] !== 'string' || typeof pair[1] !== 'string') continue;
+      const en = pair[0].replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"').replace(/\u2026/g, '...').replace(/\s+/g, ' ').trim();
+      const zh = pair[1];
+      if (!en || !zh || !en.includes('{0}')) continue;
+      const parts = en.split(/(\{\d+\})/);
+      let pat = '^';
+      const slots: number[] = [];
+      let staticLen = 0;
+      for (let i = 0; i < parts.length; i++) {
+        const seg = parts[i];
+        const sm = /^\{(\d+)\}$/.exec(seg);
+        if (sm) {
+          const idx = Number(sm[1]);
+          const prev = parts[i - 1] || '';
+          const next = parts[i + 1] || '';
+          const isPlural = /[A-Za-z]$/.test(prev) && !zh.includes(`{${idx}}`) && (!next || /^[\s.,!?:;)]/.test(next));
+          if (isPlural) {
+            pat += '(?:s|es|ies)?';
+          } else {
+            slots.push(idx);
+            pat += i === parts.length - 1 ? '(.+)' : '(.+?)';
+          }
+        } else if (seg) {
+          staticLen += seg.length;
+          pat += escRe(seg).replace(/\\ /g, '\\s+');
+        }
+      }
+      if (!slots.length || staticLen < 3) continue;
+      pat += '$';
+      let re: RegExp;
+      try { re = new RegExp(pat, 'i'); } catch { continue; }
+      const firstSeg = (parts[0] || '').trim();
+      const attrOnly = firstSeg.length > 0 && !firstSeg.includes(' ') && parts.length <= 3 && !(parts[2] || '').trim();
+      const bKey = firstSeg ? firstSeg[0].toLowerCase() : '*';
+      list.push({ bKey, item: { re, zh, slots, attrOnly, score: staticLen } });
+    }
+    list.sort((a, b) => b.item.score - a.item.score);
+    for (const entry of list) {
+      if (entry.bKey === '*') tplWild.push(entry.item);
+      else (tplBuckets[entry.bKey] ||= []).push(entry.item);
+    }
+  };
+
+  const matchTemplate = (n: string, tr: TrFn, isAttr = false): string | null => {
+    const ck = `${isAttr ? '1' : '0'}:${n}`;
+    if (tplCache.has(ck)) return tplCache.get(ck) ?? null;
+    const cands = tplBuckets[n[0]?.toLowerCase() || ''];
+    const tryList = (arr?: CompiledTpl[]): string | null => {
+      if (!arr) return null;
+      for (const item of arr) {
+        const m = item.re.exec(n);
+        if (!m) continue;
+        if (item.attrOnly && !isAttr) {
+          const v0 = (m[1] || '').trim();
+          if (!tr(v0)) continue;
+        }
+        let out = item.zh;
+        for (let i = 0; i < item.slots.length; i++) {
+          const raw = (m[i + 1] || '').trim();
+          let rep = raw.length <= 48 ? (tr(raw) || raw) : raw;
+          if (rep === raw && /\b(?:days?|hours?|minutes?|mins?|seconds?|secs?)\b/i.test(raw)) {
+            rep = raw
+              .replace(/\b(\d+)\s+days?\b/gi, '$1 天')
+              .replace(/\b(\d+)\s+hours?\b/gi, '$1 小时')
+              .replace(/\b(\d+)\s+min(?:ute)?s?\b/gi, '$1 分钟')
+              .replace(/\b(\d+)\s+sec(?:ond)?s?\b/gi, '$1 秒')
+              .replace(/,\s*/g, ' ');
+          }
+          out = out.split(`{${item.slots[i]}}`).join(rep);
+        }
+        return out.replace(/([\u4e00-\u9fff])\s+([\u4e00-\u9fff])/g, '$1$2');
+      }
+      return null;
+    };
+    const hit = tryList(cands) || tryList(tplWild);
+    if (tplCache.size > 2400) tplCache.clear();
+    tplCache.set(ck, hit);
+    return hit;
+  };
+
   keelI18nApi.addI18nRules?.(RULES);
+  keelI18nApi.setI18nTemplates = (pairs: Array<readonly [string, string]>) => {
+    compileTemplates(pairs);
+    keelI18nApi.triggerI18nSweep?.();
+  };
+  keelI18nApi.matchI18nTemplate = matchTemplate;
+  const pending = keelI18nApi.getPendingI18nTemplates?.();
+  if (pending && pending.length) {
+    compileTemplates(pending);
+    keelI18nApi.triggerI18nSweep?.();
+  }
 }

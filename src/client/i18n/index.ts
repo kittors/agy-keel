@@ -13,6 +13,7 @@ if (api) {
   let fullFetched = false;
   let fullFetching = false;
   let fetchRetries = 0;
+  let pendingTpls: Array<readonly [string, string]> | null = null;
 
   const norm = (s: string): string => s
     .replace(/[\u2018\u2019]/g, "'")
@@ -50,12 +51,6 @@ if (api) {
   };
 
   type I18nRule = [RegExp, (m: RegExpExecArray, tr: (s: string) => string | null, isAttr?: boolean) => string];
-  const BASE_RULES: I18nRule[] = [
-    [/^Show\s+(\d+)\s+More$/i, m => `展开其余 ${m[1]} 项`],
-    [/^(?:Show|See)\s+all\s*\((\d+)\)$/i, m => `查看全部 (${m[1]})`],
-    [/^Thought for\s+(.+)$/i, m => `思考用时 ${m[1]}`],
-    [/^Worked for\s+(.+)$/i, m => `用时 ${m[1]}`]
-  ];
   const extraRules: I18nRule[] = [];
 
   const translate = (raw: string, d: Record<string, string>, isAttr = false): string | null => {
@@ -63,13 +58,6 @@ if (api) {
     if (exact) return exact;
     const n = norm(raw);
     const tr = (s: string): string | null => lookup(s, d);
-    for (const [re, fn] of BASE_RULES) {
-      const m = re.exec(n);
-      if (m) {
-        const out = fn(m, tr, isAttr);
-        if (out) return out;
-      }
-    }
     for (const [re, fn] of extraRules) {
       const m = re.exec(n);
       if (m) {
@@ -77,7 +65,7 @@ if (api) {
         if (out) return out;
       }
     }
-    return null;
+    return api.matchI18nTemplate ? api.matchI18nTemplate(n, tr, isAttr) : null;
   };
 
   const trAttr = (el: Element, attr: string, origAttr: string, d: Record<string, string>): void => {
@@ -133,11 +121,15 @@ if (api) {
   const fetchFullDict = (): void => {
     if (fullFetched || fullFetching || !api.apiFetch) return;
     fullFetching = true;
-    api.apiFetch<{ ok?: boolean; dict?: Record<string, string> }>('/api/i18n/dict')
+    api.apiFetch<{ ok?: boolean; dict?: Record<string, string>; templates?: Array<[string, string]> }>('/api/i18n/dict')
       .then(res => {
         fullFetching = false;
         if (res && res.ok && res.dict && typeof res.dict === 'object') {
           fullFetched = true;
+          if (Array.isArray(res.templates) && res.templates.length) {
+            pendingTpls = res.templates;
+            api.setI18nTemplates?.(res.templates);
+          }
           api.mergeI18nDict?.(res.dict);
         } else if (fetchRetries++ < 2) {
           setTimeout(fetchFullDict, 1800);
@@ -155,6 +147,9 @@ if (api) {
     merged = null;
     schedule();
   };
+
+  api.getPendingI18nTemplates = () => pendingTpls;
+  api.triggerI18nSweep = schedule;
 
   api.addI18nRules = (rules: I18nRule[]) => {
     if (!Array.isArray(rules) || !rules.length) return;

@@ -6,17 +6,19 @@ import test from 'node:test';
 import { createConfigStore, normalizeConfig } from '../src/core/config.ts';
 import { assembleClientGroup, buildClientInjectionBundle } from '../src/modules/workspace/enhancer-manifest.ts';
 import { CORE_ZH_DICT } from '../src/modules/workspace/i18n-zh.ts';
-import { clearFullZhDictCache, FULL_ZH_PARTS, loadFullZhDict } from '../src/modules/workspace/i18n/index.ts';
+import { clearFullZhDictCache, FULL_ZH_PARTS, loadFullZhDict, loadFullZhTemplates } from '../src/modules/workspace/i18n/index.ts';
 import { startKeelMicrokernel } from '../src/server/main.ts';
 
-test('full zh-CN i18n catalog covers 3000+ Antigravity UI strings including tab search & menus', () => {
+test('full zh-CN i18n catalog covers 4500+ Antigravity UI strings and 800+ dynamic templates', () => {
   clearFullZhDictCache();
-  assert.equal(FULL_ZH_PARTS.length, 8);
+  assert.equal(FULL_ZH_PARTS.length, 15);
   const full = loadFullZhDict('/nonexistent/keel-i18n-test.json');
+  const tpls = loadFullZhTemplates();
   const total = Object.keys(full).length;
-  assert.ok(total >= 2950, `Expected >= 2950 entries, got ${total}`);
+  assert.ok(total >= 4500, `Expected >= 4500 entries, got ${total}`);
+  assert.ok(tpls.length >= 800, `Expected >= 800 templates, got ${tpls.length}`);
 
-  // 截图反馈项必须进入首屏核心词典，高频词必须进入全量词典
+  // 截图反馈项必须进入首屏核心词典，全量词典覆盖对象映射与解构默认参数项
   const coreMustHave: Array<[string, string]> = [
     ['Search or enter a URL', '搜索或输入网址'],
     ['Open File', '打开文件'],
@@ -27,7 +29,10 @@ test('full zh-CN i18n catalog covers 3000+ Antigravity UI strings including tab 
     assert.equal(CORE_ZH_DICT[en], zh, `CORE_ZH_DICT missing or mismatch for "${en}"`);
     assert.equal(full[en], zh, `full dict missing or mismatch for "${en}"`);
   }
-  const fullMustHave: string[] = ['Dismiss', 'Try again', 'Add to Chat', 'Split Terminal', 'Search for content to open'];
+  const fullMustHave: string[] = [
+    'Dismiss', 'Try again', 'Add to Chat', 'Split Terminal', 'Search for content to open',
+    'Layout Controls', 'Search shortcuts...', 'Search shortcuts'
+  ];
   for (const en of fullMustHave) {
     assert.ok(typeof full[en] === 'string' && full[en].length > 0, `full dict missing "${en}"`);
   }
@@ -35,6 +40,10 @@ test('full zh-CN i18n catalog covers 3000+ Antigravity UI strings including tab 
   for (const [k, v] of Object.entries(full)) {
     assert.ok(k.length > 0 && typeof v === 'string' && v.trim().length > 0, `Empty value for "${k}"`);
     assert.ok(!v.includes('——'), `Chinese em-dash forbidden in translation for "${k}": ${v}`);
+  }
+  for (const [en, zh] of tpls) {
+    assert.ok(en.includes('{0}') && zh.trim().length > 0, `Invalid template entry: ${en}`);
+    assert.ok(!zh.includes('——'), `Chinese em-dash forbidden in template for "${en}": ${zh}`);
   }
 });
 
@@ -49,11 +58,19 @@ test('GET /api/i18n/dict serves full merged dictionary and respects language tog
       headers: { 'x-keel-token': 'tok-i18n' }
     });
     assert.equal(res.status, 200);
-    const body = (await res.json()) as { ok: boolean; count: number; dict: Record<string, string> };
+    const body = (await res.json()) as {
+      ok: boolean;
+      count: number;
+      dict: Record<string, string>;
+      templateCount: number;
+      templates: Array<[string, string]>;
+    };
     assert.equal(body.ok, true);
-    assert.ok(body.count >= 2950, `API dict count=${body.count}`);
+    assert.ok(body.count >= 4500, `API dict count=${body.count}`);
+    assert.ok(body.templateCount >= 800 && body.templates.length === body.templateCount, `API templateCount=${body.templateCount}`);
     assert.equal(body.dict['Search or enter a URL'], '搜索或输入网址');
-    assert.equal(body.dict['Side Question'], '侧边提问');
+    assert.equal(body.dict['Layout Controls'], '布局控制');
+    assert.equal(body.dict['Search shortcuts...'], '搜索快捷键…');
 
     cfg.update({ language: 'en-US' });
     const resEn = await fetch(`${inst.baseUrl}/api/i18n/dict`, {
@@ -103,6 +120,7 @@ test('client i18n slice translates text, placeholder, title, aria-label, Unicode
     { nodeValue: 'Loading\u2026', parentElement: makeEl('SPAN'), parentNode: true },
     { nodeValue: 'Show 5 more subagents', parentElement: makeEl('BUTTON'), parentNode: true },
     { nodeValue: '3 lines added, 2 lines removed', parentElement: makeEl('SPAN'), parentNode: true },
+    { nodeValue: 'Configure global network secrets and environment variables for your remote environments.', parentElement: makeEl('P'), parentNode: true },
     { nodeValue: 'Open Source', parentElement: makeEl('SPAN'), parentNode: true }, // 非属性通用短语不应误翻用户项目名
     { nodeValue: 'Open File', parentElement: makeEl('CODE', {}, true), parentNode: true } // 代码块保护区
   ];
@@ -115,8 +133,14 @@ test('client i18n slice translates text, placeholder, title, aria-label, Unicode
   const holder: { slice: { init(): void; onTick(): void; dispose(): void } | null } = { slice: null };
   const fakeWindow = {
     __AGY_KEEL__: {
-      getBoot: () => ({ i18nDict: { 'Open File': '打开文件', 'Side Question': '侧边提问', 'Search or enter a URL': '搜索或输入网址', 'Search for content to open': '搜索要打开的内容', 'Loading...': '正在加载…' } }),
-      apiFetch: async () => ({ ok: true, dict: { 'Open File': '打开文件', 'Side Question': '侧边提问' } }),
+      getBoot: () => ({ i18nDict: { 'Open File': '打开文件', 'Side Question': '侧边提问', 'Search or enter a URL': '搜索或输入网址', 'Search for content to open': '搜索要打开的内容', 'Loading...': '正在加载…', remote: '远程' } }),
+      apiFetch: async () => ({
+        ok: true,
+        dict: { 'Open File': '打开文件', 'Side Question': '侧边提问', remote: '远程' },
+        templates: [
+          ['Configure global network secrets and environment variables for your {0} environments.', '为你的 {0} 环境配置全局网络密钥和环境变量。']
+        ]
+      }),
       registerSlice: (_name: string, slice: { init(): void; onTick(): void; dispose(): void }) => { holder.slice = slice; },
       registerFastMutate: () => {},
       unregisterFastMutate: () => {}
@@ -151,14 +175,16 @@ test('client i18n slice translates text, placeholder, title, aria-label, Unicode
   fnExt(fakeWindow, fakeDocument);
   assert.ok(holder.slice);
   holder.slice.init();
+  await new Promise(r => setTimeout(r, 80));
 
   assert.equal(textNodes[0].nodeValue, '打开文件');
   assert.equal(textNodes[1].nodeValue, '侧边提问');
   assert.equal(textNodes[2].nodeValue, '正在加载…');
   assert.equal(textNodes[3].nodeValue, '展开其余 5 个子代理');
   assert.equal(textNodes[4].nodeValue, '新增 3 行，删除 2 行');
-  assert.equal(textNodes[5].nodeValue, 'Open Source');
-  assert.equal(textNodes[6].nodeValue, 'Open File');
+  assert.equal(textNodes[5].nodeValue, '为你的远程环境配置全局网络密钥和环境变量。');
+  assert.equal(textNodes[6].nodeValue, 'Open Source');
+  assert.equal(textNodes[7].nodeValue, 'Open File');
 
   assert.equal(inputEl.getAttribute('placeholder'), '搜索或输入网址');
   assert.equal(inputEl.getAttribute('aria-label'), '搜索要打开的内容');
