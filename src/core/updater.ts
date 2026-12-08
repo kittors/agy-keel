@@ -62,6 +62,21 @@ export function splitBilingualReleaseNotes(rawBody: unknown): { zh: string; en: 
     return { zh: zh || en || text, en: en || zh || text };
   }
 
+  // 兼容无闭合标签的 <!-- lang:zh --> ... <!-- lang:en --> 分段格式
+  const zhMarker = /<!--\s*lang:zh\s*-->/i.exec(text);
+  const enMarker = /<!--\s*lang:en\s*-->/i.exec(text);
+  if (zhMarker && enMarker) {
+    const stripEnd = (s: string) => s.replace(/<!--\s*\/lang:(?:zh|en)\s*-->/gi, '').trim();
+    if (zhMarker.index < enMarker.index) {
+      const zh = stripEnd(text.slice(zhMarker.index + zhMarker[0].length, enMarker.index));
+      const en = stripEnd(text.slice(enMarker.index + enMarker[0].length));
+      return { zh: zh || en || text, en: en || zh || text };
+    }
+    const en = stripEnd(text.slice(enMarker.index + enMarker[0].length, zhMarker.index));
+    const zh = stripEnd(text.slice(zhMarker.index + zhMarker[0].length));
+    return { zh: zh || en || text, en: en || zh || text };
+  }
+
   const lines = text.split('\n');
   const enIdx = lines.findIndex(l => /^#{1,2}\s+(?:English|What's\s+New(?:\s*\(EN\))?|Release\s+Notes\s*\(EN\))\s*$/i.test(l.trim()));
   const zhIdx = lines.findIndex(l => /^#{1,2}\s+(?:简体中文|中文|更新内容(?:\s*\(ZH\))?|更新日志)\s*$/i.test(l.trim()));

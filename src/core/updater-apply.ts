@@ -1,10 +1,11 @@
-import { execFile, spawn } from 'node:child_process';
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import https from 'node:https';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { PLUGIN_ROOT } from './paths.ts';
+import { replacePluginDirectory, triggerDetachedPluginReload } from './updater-fs.ts';
 import type { UpdateCheckResult } from './updater.ts';
 import { detectInstallMode, parseSha256Sums, verifySha256Buffer } from './updater.ts';
 
@@ -97,20 +98,6 @@ function locateExtractedPluginRoot(extractDir: string): string | null {
   return null;
 }
 
-function triggerDetachedPluginReload(): void {
-  setTimeout(() => {
-    try {
-      const cmd = process.platform === 'win32'
-        ? 'agy plugin disable agy-keel && timeout /t 1 /nobreak >nul && agy plugin enable agy-keel'
-        : 'agy plugin disable agy-keel && sleep 1 && agy plugin enable agy-keel';
-      const child = process.platform === 'win32'
-        ? spawn('cmd', ['/c', cmd], { detached: true, stdio: 'ignore' })
-        : spawn('sh', ['-c', cmd], { detached: true, stdio: 'ignore' });
-      child.unref();
-    } catch {}
-  }, 750);
-}
-
 export function createUpdateApplier({
   check,
   pluginRoot = PLUGIN_ROOT
@@ -135,6 +122,7 @@ export function createUpdateApplier({
     if (inFlight) return { ...status, ok: status.state !== 'error' };
     inFlight = true;
     const stageDir = mkdtempSync(join(tmpdir(), 'keel-upd-'));
+    let keepStageForDeferred = false;
     try {
       setStatus({ state: 'checking', progress: 8, error: '', messageZh: '正在检查最新版本…', messageEn: 'Checking latest release…' });
       const info = await check({ force: true });
@@ -184,24 +172,31 @@ export function createUpdateApplier({
       const tarPath = join(stageDir, 'release.tar.gz');
       const extractDir = join(stageDir, 'extract');
       writeFileSync(tarPath, tarBuf);
-      mkdirSafe(extractDir);
-      await execFileAsync('tar', ['-xzf', tarPath, '-C', extractDir], { timeout: 25_000 });
+      mkdirSync(extractDir, { recursive: true });
+      // 使用相对路径 + cwd 避免 Windows 下 Git Bash GNU tar 将 C:\ 盘符误识别为远程主机
+      await execFileAsync('tar', ['-xzf', 'release.tar.gz', '-C', 'extract'], {
+        cwd: stageDir,
+        timeout: 25_000,
+        windowsHide: true
+      });
 
       const newRoot = locateExtractedPluginRoot(extractDir);
       if (!newRoot) throw new Error('发行包结构无效，缺少 plugin.json / Invalid release archive layout');
       const manifest = JSON.parse(readFileSync(join(newRoot, 'plugin.json'), 'utf8')) as { version?: string };
       if (!manifest.version) throw new Error('发行包缺少版本号 / Missing version in plugin.json');
 
-      const backupDir = join(dirname(pluginRoot), `.agy-keel-backup-${Date.now()}`);
-      renameSync(pluginRoot, backupDir);
-      try {
-        cpSync(newRoot, pluginRoot, { recursive: true });
-      } catch (copyErr) {
-        try { rmSync(pluginRoot, { recursive: true, force: true }); } catch {}
-        renameSync(backupDir, pluginRoot);
-        throw copyErr;
+      const replaced = replacePluginDirectory({ newRoot, pluginRoot, stageDir });
+      if (replaced.mode === 'deferred') {
+        keepStageForDeferred = true;
+        setStatus({
+          state: 'reloading',
+          progress: 96,
+          version: manifest.version,
+          messageZh: `已就绪 v${manifest.version}，正在释放文件锁并后台完成热更新…`,
+          messageEn: `v${manifest.version} staged, releasing file locks and hot-reloading…`
+        });
+        return { ...status, ok: true, reloaded: true };
       }
-      try { rmSync(backupDir, { recursive: true, force: true }); } catch {}
 
       setStatus({ state: 'reloading', progress: 98, version: manifest.version, messageZh: `已安装 v${manifest.version}，正在热重载生效…`, messageEn: `Installed v${manifest.version}, hot-reloading…` });
       triggerDetachedPluginReload();
@@ -212,16 +207,11 @@ export function createUpdateApplier({
       return { ...status, ok: false, reloaded: false };
     } finally {
       inFlight = false;
-      try { rmSync(stageDir, { recursive: true, force: true }); } catch {}
+      if (!keepStageForDeferred) {
+        try { rmSync(stageDir, { recursive: true, force: true }); } catch {}
+      }
     }
   }
 
   return { apply, getStatus: () => ({ ...status }) };
-}
-
-function mkdirSafe(dir: string): void {
-  if (!existsSync(dir)) {
-    const tmpParent = mkdtempSync(join(dirname(dir), 'x-'));
-    renameSync(tmpParent, dir);
-  }
 }
