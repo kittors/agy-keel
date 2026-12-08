@@ -188,16 +188,48 @@ export function countRecentListConvRpmFromTail(tailText: string, nowMs = Date.no
   return count;
 }
 
+export function sanitizeMetricHistory<T extends { ts?: number; ls_mem_mb?: number; ag_total_mb?: number }>(points: T[] = []): T[] {
+  if (points.length < 3) return points;
+  const out: T[] = [];
+  for (let i = 0; i < points.length; i++) {
+    const cur = points[i];
+    const curLs = Number(cur?.ls_mem_mb || 0);
+    if (i > 0 && i < points.length - 1 && curLs > 0) {
+      const prev = points[i - 1];
+      const next = points[i + 1];
+      const prevLs = Number(prev?.ls_mem_mb || 0);
+      const nextLs = Number(next?.ls_mem_mb || 0);
+      const dtSpan = Math.abs(Number(next?.ts || 0) - Number(prev?.ts || 0));
+      // 识别 macOS top 偶发超时退化为残缺 RSS 造成的单点深 V 假坑（骤降 >45% 后 10 分钟内立刻弹回原位）
+      if (prevLs >= 1200 && nextLs >= 1200 && dtSpan <= 600) {
+        const baseline = Math.min(prevLs, nextLs);
+        if (curLs < baseline * 0.55) continue;
+      }
+    }
+    out.push(cur);
+  }
+  return out;
+}
+
 export function computeGrowthSlopeMbPerHour(history: Array<{ ts?: number; ls_mem_mb?: number }> = []): number {
-  const valid = history
-    .filter(p => Number.isFinite(Number(p?.ts)) && Number.isFinite(Number(p?.ls_mem_mb)))
-    .slice(-24);
-  if (valid.length < 3) return 0;
-  const first = valid[0];
-  const last = valid[valid.length - 1];
-  const hours = (Number(last.ts) - Number(first.ts)) / 3600;
+  const cleaned = sanitizeMetricHistory(
+    history.filter(p => Number.isFinite(Number(p?.ts)) && Number.isFinite(Number(p?.ls_mem_mb)) && Number(p?.ls_mem_mb) > 0)
+  ).slice(-24);
+  if (cleaned.length < 3) return 0;
+  // 若最末单点相比前两点中位数突降 >45%（典型采集毛刺），忽略该尾部毛刺防止算出 -14000 MB/时
+  const last = cleaned[cleaned.length - 1];
+  const prevMed = cleaned.length >= 4
+    ? Math.min(Number(cleaned[cleaned.length - 2].ls_mem_mb), Number(cleaned[cleaned.length - 3].ls_mem_mb))
+    : Number(cleaned[cleaned.length - 2].ls_mem_mb);
+  const usable = (prevMed >= 1200 && Number(last.ls_mem_mb) < prevMed * 0.55)
+    ? cleaned.slice(0, -1)
+    : cleaned;
+  if (usable.length < 3) return 0;
+  const first = usable[0];
+  const tail = usable[usable.length - 1];
+  const hours = (Number(tail.ts) - Number(first.ts)) / 3600;
   if (hours <= 0.05) return 0;
-  return Number(((Number(last.ls_mem_mb) - Number(first.ls_mem_mb)) / hours).toFixed(1));
+  return Number(((Number(tail.ls_mem_mb) - Number(first.ls_mem_mb)) / hours).toFixed(1));
 }
 
 export async function execSafe(cmd: string, args: string[], timeout = 8000, allowNonZeroStdout = false): Promise<string> {

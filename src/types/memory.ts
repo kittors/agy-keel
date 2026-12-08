@@ -211,6 +211,7 @@ export interface MemorySnapshot {
   ag_total_mb: number;
   ag_core_mb: number;
   self_mem_mb: number;
+  mem_source?: 'footprint' | 'cached_footprint' | 'rss';
   swap: SwapUsage;
   language_server: (LsFdStats & {
     pid: number;

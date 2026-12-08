@@ -25,8 +25,9 @@ export async function reloadInterfaceToFreeMemoryOp(
   }
   await new Promise(resolve => setTimeout(resolve, 2200));
   const after = await deps.refresh({ includeHotspots: false });
+  const sameMetric = (!before?.mem_source || before.mem_source === 'footprint') && (!after?.mem_source || after.mem_source === 'footprint');
   const afterRenGpuMb = Number(after?.renderers?.total_mb || 0) + Number(after?.gpu_mb || 0);
-  const freedMb = Math.max(0, Number((beforeRenGpuMb - afterRenGpuMb).toFixed(1)));
+  const freedMb = sameMetric ? Math.max(0, Number((beforeRenGpuMb - afterRenGpuMb).toFixed(1))) : 0;
   const parts: string[] = [];
   if (closedRes.closedCount > 0) parts.push(`关闭 ${closedRes.closedCount} 个后台预览页`);
   if (reloadRes.reloadedCount > 0) parts.push('已重载主界面清空渲染缓存');
@@ -50,30 +51,45 @@ export async function purgeMemorySilentlyOp(
   deps: UiMemoryOpsDeps,
   { includeLocalPreviews = true } = {}
 ) {
-  if (!deps.cdpHub) return { ok: false, error: '未连接调试通道' };
+  if (!deps.cdpHub) return { ok: false as const, error: '未连接调试通道' };
   const before = deps.getLatestSnapshot() || await deps.refresh({ includeHotspots: false });
   const beforeTotalMb = Number(before?.ag_total_mb || 0);
   const beforeRenGpuMb = Number(before?.renderers?.total_mb || 0) + Number(before?.gpu_mb || 0);
   const purgeRes = await deps.cdpHub.runSilentMemoryPurge({ includeLocalPreviews });
-  if (!purgeRes.ok) return { ok: false, error: purgeRes.error || '无感释放失败' };
+  if (!purgeRes.ok) return { ok: false as const, error: purgeRes.error || '无感释放失败' };
   maybeTrimHeap(0, 0);
   await new Promise(resolve => setTimeout(resolve, purgeRes.purgedWebviews > 0 ? 1500 : 500));
   const after = await deps.refresh({ includeHotspots: false });
+  const sameMetric = (!before?.mem_source || before.mem_source === 'footprint') && (!after?.mem_source || after.mem_source === 'footprint');
   const afterTotalMb = Number(after?.ag_total_mb || beforeTotalMb);
   const afterRenGpuMb = Number(after?.renderers?.total_mb || 0) + Number(after?.gpu_mb || 0);
-  const realDropMb = Math.max(0, Number((beforeRenGpuMb - afterRenGpuMb).toFixed(1)));
-  const effectiveDropMb = Number(Math.max(realDropMb, purgeRes.jsReclaimedMb).toFixed(1));
+  const realDropMb = sameMetric ? Math.max(0, Number((beforeRenGpuMb - afterRenGpuMb).toFixed(1))) : 0;
+  const effectiveDropMb = realDropMb;
   const parts: string[] = [];
   if (purgeRes.purgedWebviews > 0) parts.push(`清理 ${purgeRes.purgedWebviews} 个后台网页`);
-  if (effectiveDropMb >= 10) parts.push(`释放 ${fmtSz(effectiveDropMb)}`);
+  if (realDropMb >= 10) parts.push(`实降 ${fmtSz(realDropMb)}`);
+  else if (purgeRes.jsReclaimedMb >= 15) parts.push(`回收 V8 堆 ${fmtSz(purgeRes.jsReclaimedMb)}`);
   if (purgeRes.nodesReclaimed >= 500) parts.push(`扫除 ${purgeRes.nodesReclaimed.toLocaleString('en-US')} 孤立节点`);
-  const summary = parts.length > 0
-    ? `无感释放完成：${parts.join(' · ')}（未刷新主界面 · 任务零中断）`
-    : '后台网页已清空且完成压力清扫（未刷新主界面 · 任务零中断）';
+  let summary: string;
+  if (!sameMetric) {
+    summary = purgeRes.purgedWebviews > 0
+      ? `已清理 ${purgeRes.purgedWebviews} 个后台网页，系统内存采样暂忙，稍后同步真实占用`
+      : '已执行压力清扫，系统内存采样暂忙，稍后同步真实占用';
+  } else if (parts.length > 0) {
+    summary = `无感释放完成：${parts.join(' · ')}（未刷新主界面 · 任务零中断）`;
+  } else {
+    const lsMb = Number(after?.language_server?.mem_mb || 0);
+    const taskMb = Number(after?.session_tasks?.tree_total_mb ?? after?.session_tasks?.total_mb ?? 0);
+    const hint = lsMb >= 2500
+      ? `主力占用在核心引擎 ${fmtSz(lsMb)}（需空闲时重启应用）`
+      : (taskMb >= 800 ? `主力占用在派生任务 ${fmtSz(taskMb)}（可在进程页按需清理）` : '主力占用在主窗口渲染缓存（可点重载界面重置）');
+    summary = `后台已无僵尸网页，本次物理内存未明显下降：${hint}`;
+  }
   deps.appendAlert('ACTION', summary);
   return {
     ...purgeRes,
-    ok: true,
+    ok: true as const,
+    sameMetric,
     beforeTotalMb: Number(beforeTotalMb.toFixed(1)),
     afterTotalMb: Number(afterTotalMb.toFixed(1)),
     beforeRenGpuMb: Number(beforeRenGpuMb.toFixed(1)),

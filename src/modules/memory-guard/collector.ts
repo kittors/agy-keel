@@ -74,6 +74,13 @@ export interface CollectSnapshotOptions {
   currentPid?: number;
 }
 
+const FOOTPRINT_CACHE_TTL_MS = 180_000;
+const lastMacFootprintCache = new Map<number, { mem_mb: number; cmprs_mb: number; tsMs: number }>();
+
+export function clearLastFootprintCache(): void {
+  lastMacFootprintCache.clear();
+}
+
 export async function collectSystemSnapshot({
   brainDir = '',
   lsLogPath = '',
@@ -85,15 +92,43 @@ export async function collectSystemSnapshot({
   currentPid = process.pid
 }: CollectSnapshotOptions = {}): Promise<MemorySnapshot> {
   const isMac = process.platform === 'darwin';
-  const [psOut, topOut, swapOut, listenOut] = await Promise.all([
+  const topArgs = ['-l', '1', '-F', '-R', '-s', '0', '-stats', 'pid,mem,cmprs'];
+  const [psOut, firstTopOut, swapOut, listenOut] = await Promise.all([
     execSafe('ps', ['-axo', 'pid=,ppid=,rss=,pcpu=,etime=,args='], 8000),
-    isMac ? execSafe('top', ['-l', '1', '-stats', 'pid,mem,cmprs'], 10000) : Promise.resolve(''),
+    isMac ? execSafe('top', topArgs, 15000) : Promise.resolve(''),
     isMac ? execSafe('sysctl', ['-n', 'vm.swapusage'], 5000) : Promise.resolve(''),
     execSafe('lsof', ['-nP', '-iTCP', '-sTCP:LISTEN', '-Fpcn'], 4000, true)
   ]);
 
   const procs = parsePsOutput(psOut);
-  const topMap = parseTopMemOutput(topOut);
+  let topMap = parseTopMemOutput(firstTopOut);
+  if (isMac && topMap.size === 0) {
+    const retryTopOut = await execSafe('top', topArgs, 12000);
+    topMap = parseTopMemOutput(retryTopOut);
+  }
+  const nowMs = Date.now();
+  let memSource: 'footprint' | 'cached_footprint' | 'rss' = isMac ? 'rss' : 'footprint';
+  if (isMac && topMap.size > 0) {
+    memSource = 'footprint';
+    for (const [pid, val] of topMap.entries()) {
+      lastMacFootprintCache.set(pid, { mem_mb: val.mem_mb, cmprs_mb: val.cmprs_mb, tsMs: nowMs });
+    }
+    if (lastMacFootprintCache.size > 1200) {
+      for (const [pid, rec] of lastMacFootprintCache.entries()) {
+        if (nowMs - rec.tsMs > FOOTPRINT_CACHE_TTL_MS) lastMacFootprintCache.delete(pid);
+      }
+    }
+  } else if (isMac) {
+    let usedCache = false;
+    for (const p of procs) {
+      const rec = lastMacFootprintCache.get(p.pid);
+      if (rec && nowMs - rec.tsMs <= FOOTPRINT_CACHE_TTL_MS) {
+        topMap.set(p.pid, { mem_mb: Math.max(rec.mem_mb, p.rss_mb), cmprs_mb: rec.cmprs_mb });
+        usedCache = true;
+      }
+    }
+    if (usedCache) memSource = 'cached_footprint';
+  }
   const swap = parseSwapUsageOutput(swapOut);
   const listeningMap = parseListeningLsofOutput(listenOut);
 
@@ -266,6 +301,7 @@ export async function collectSystemSnapshot({
     ag_total_mb: agTotalMb,
     ag_core_mb: agCoreMb,
     self_mem_mb: selfMemMb,
+    mem_source: memSource,
     swap,
     language_server: lsProc ? {
       pid: lsProc.pid,

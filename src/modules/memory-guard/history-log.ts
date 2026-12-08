@@ -4,6 +4,7 @@ import { atomicWriteJson } from '../../core/config.ts';
 import { ALERTS_LOG_PATH, METRICS_LOG_PATH, NOTIFY_STATE_PATH, ensureKeelDirs } from '../../core/paths.ts';
 import type { MemoryGuardConfig } from '../../types/config.ts';
 import type { MemorySnapshot } from '../../types/memory.ts';
+import { sanitizeMetricHistory } from './parsers.ts';
 
 export interface MetricHistoryPoint {
   ts: number;
@@ -50,18 +51,21 @@ export function maybeNotifyMemoryAlert(memCfg: MemoryGuardConfig, key: string, t
 export function loadMetricHistory(): MetricHistoryPoint[] {
   if (!existsSync(METRICS_LOG_PATH)) return [];
   try {
-    return readFileSync(METRICS_LOG_PATH, 'utf8')
+    const raw = readFileSync(METRICS_LOG_PATH, 'utf8')
       .trim()
       .split(/\r?\n/)
-      .slice(-60)
+      .slice(-80)
       .map(l => { try { return JSON.parse(l) as MetricHistoryPoint; } catch { return null; } })
       .filter((x): x is MetricHistoryPoint => Boolean(x));
+    return sanitizeMetricHistory(raw).slice(-60);
   } catch {
     return [];
   }
 }
 
 export function appendMetricHistoryPoint(history: MetricHistoryPoint[], snap: MemorySnapshot, memCfg: MemoryGuardConfig): MetricHistoryPoint[] {
+  // macOS 非真实 footprint 降级帧绝不污染历史趋势
+  if (snap.mem_source && snap.mem_source !== 'footprint') return history;
   const point: MetricHistoryPoint = {
     ts: snap.ts,
     timestamp: snap.timestamp,
@@ -70,7 +74,7 @@ export function appendMetricHistoryPoint(history: MetricHistoryPoint[], snap: Me
     ls_fds: snap.language_server?.total_fds || 0,
     self_mem_mb: snap.self_mem_mb || 0
   };
-  const next = history.length >= 60 ? [...history.slice(-59), point] : [...history, point];
+  const next = sanitizeMetricHistory(history.length >= 60 ? [...history.slice(-59), point] : [...history, point]);
   try {
     ensureKeelDirs();
     appendFileSync(METRICS_LOG_PATH, `${JSON.stringify(point)}\n`, { mode: 0o600 });
