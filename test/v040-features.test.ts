@@ -36,8 +36,8 @@ test('evaluateHealth avoids false-positive warn when cooling within active GOMEM
     { gomemlimit: '2048MiB', lsMemWarnMb: 2200, lsMemCritMb: 3200 }
   );
   assert.equal(rising.status, 'WARN');
-  assert.equal(rising.alert_details[0]?.actionType, 'restart-app');
-  assert.equal(rising.alert_details[0]?.actionLabel, '重启应用释放');
+  assert.equal(rising.alert_details[0]?.actionType, 'tab');
+  assert.equal(rising.alert_details[0]?.actionLabel, '查看进程');
 });
 
 test('runSafeMemoryRelief reclaims memory without touching language_server or active sessions', async () => {

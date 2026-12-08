@@ -84,8 +84,8 @@ export function evaluateHealth(
       ? Math.max(lsMemCrit, Math.round(activeLimitMb * 1.45 + 600))
       : lsMemCrit;
     const limitMismatchHint = activeLimitMb > 0 && cfgLimitMb > 0 && activeLimitMb !== cfgLimitMb
-      ? ` 当前进程沿用旧限额 ${(activeLimitMb / 1024).toFixed(1).replace(/\.0$/, '')} GB，重启后立刻生效新限额 ${(cfgLimitMb / 1024).toFixed(1).replace(/\.0$/, '')} GB。`
-      : (!ls.has_gomemlimit ? ' 当前核心引擎未注入启动器内存上限（Go 进程无法由外部强制 GC），建议配置限额并重启生效。' : '');
+      ? ` 当前进程沿用旧限额 ${(activeLimitMb / 1024).toFixed(1).replace(/\.0$/, '')} GB，下次重开应用后自动生效新限额 ${(cfgLimitMb / 1024).toFixed(1).replace(/\.0$/, '')} GB。`
+      : (!ls.has_gomemlimit ? ' 当前核心引擎未注入启动器内存上限，可前往设置调整限额，下次重开应用自动生效。' : '');
 
     if (ls.mem_mb >= effLsCrit || (ls.mem_mb >= effLsWarn && !withinActiveLimitAndCooling)) {
       const isCrit = ls.mem_mb >= effLsCrit;
@@ -94,14 +94,14 @@ export function evaluateHealth(
       addAlert(
         isCrit ? 'critical' : 'warn',
         isCrit ? `核心引擎内存过高（${Math.round(ls.mem_mb)} MB）` : `核心引擎内存偏高（${Math.round(ls.mem_mb)} MB）`,
-        `Go 堆与 SQLite C 堆已累积 ${fmtAlertMb(ls.mem_mb)}${dbHint}，外部无法在不重启引擎的前提下热回收；空闲时重启应用预计立降约 ${estFreeGb} GB。${limitMismatchHint}`,
-        '重启应用释放',
-        'restart-app',
+        `Go 堆与 SQLite C 堆已累积 ${fmtAlertMb(ls.mem_mb)}${dbHint}，当前活跃任务可继续正常运行；空闲时自行重开应用可回落约 ${estFreeGb} GB。${limitMismatchHint}`,
+        '查看进程',
+        'processes',
         {
-          actionType: 'restart-app',
+          actionType: 'tab',
           actionPart: 'ls',
           metrics: buildLsMemMetrics(ls, isCrit, activeLimitMb, growth),
-          secondaryAction: { label: '查看进程', actionType: 'tab', actionTarget: 'processes', actionPart: 'ls' }
+          secondaryAction: { label: '调整限额', actionType: 'settings', actionTarget: 'settings-memory', actionCat: 'memory' }
         },
         Math.round(ls.mem_mb)
       );
@@ -114,8 +114,8 @@ export function evaluateHealth(
         isCrit ? 'critical' : 'warn',
         isCrit ? `引擎文件打开数接近上限（${ls.total_fds} / 10,240）` : `引擎打开文件数偏高（${ls.total_fds} 个）`,
         fdPayload.detail,
-        '重启应用释放',
-        'restart-app',
+        fdPayload.actionLabel,
+        'settings-memory',
         fdPayload.extra
       );
     }
@@ -157,11 +157,12 @@ export function evaluateHealth(
       addAlert(
         'warn',
         `同一会话主库被重复打开 ${ls.max_dup_db} 次`,
-        `核心引擎对同一个会话主库同时持有 ${ls.max_dup_db} 个连接，重启应用可彻底释放重复句柄与 SQLite 缓存。`,
-        '重启应用释放',
-        'restart-app',
+        `核心引擎对同一个会话主库同时持有 ${ls.max_dup_db} 个连接，不影响当前任务执行，空闲时重开应用可彻底释放重复句柄与 SQLite 缓存。`,
+        '查看进程',
+        'processes',
         {
-          actionType: 'restart-app',
+          actionType: 'tab',
+          actionPart: 'ls',
           metrics: [
             { label: '重复句柄', value: `${ls.max_dup_db} 个`, tone: 'warn' },
             { label: '记录库句柄', value: fmtAlertInt(ls.conv_db_fds || 0) }
@@ -264,10 +265,10 @@ export function evaluateHealth(
 
   if ((snap.swap?.used_mb || 0) >= swapWarn) {
     const hasZombies = closableCount >= 1;
-    const preferReload = !hasZombies && renTotalMb >= 1200 && (ls?.mem_mb || 0) < lsMemWarn;
-    const swapActType = hasZombies ? 'purge-silent' : (preferReload ? 'reload-hub' : 'restart-app');
-    const swapActLabel = hasZombies ? '无感释放' : (preferReload ? '重载界面释放' : '重启应用释放');
-    addAlert('warn', `系统虚拟内存占用偏高（${Math.round(snap.swap?.used_mb || 0)} MB）`, hasZombies ? `物理内存吃紧并写入较多磁盘交换区，可先无感清理后台 ${closableCount} 个网页并做压力清扫（不刷新主界面、任务零中断）。` : '物理内存吃紧导致系统写入较多磁盘交换区，可重载主界面清理渲染缓存或空闲时重启应用释放数 GB 内存。', swapActLabel, swapActType, {
+    const preferReload = !hasZombies && renTotalMb >= 1200;
+    const swapActType = hasZombies ? 'purge-silent' : (preferReload ? 'reload-hub' : 'tab');
+    const swapActLabel = hasZombies ? '无感释放' : (preferReload ? '重载界面' : '查看进程');
+    addAlert('warn', `系统虚拟内存占用偏高（${Math.round(snap.swap?.used_mb || 0)} MB）`, hasZombies ? `物理内存吃紧并写入较多磁盘交换区，可先无感清理后台 ${closableCount} 个网页并做压力清扫（不刷新主界面、任务零中断）。` : (preferReload ? '物理内存吃紧导致系统写入较多磁盘交换区，可重载主界面清空渲染缓存（不断后台任务），或前往进程页清理闲置子进程。' : '物理内存吃紧导致系统写入较多磁盘交换区，可前往进程页清理闲置子进程；待任务全部空闲时重开应用可彻底回落。'), swapActLabel, swapActType === 'tab' ? 'processes' : swapActType, {
       actionType: swapActType,
       actionPart: 'sc',
       metrics: [

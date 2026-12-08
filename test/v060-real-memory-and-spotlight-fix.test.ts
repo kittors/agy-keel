@@ -33,24 +33,32 @@ test('parseLsLsofOutput tracks open_conv_db_count and evaluateHealth replaces pl
   );
 
   const lsAlert = res.alert_details.find(a => a.title.includes('核心引擎内存'));
-  assert.equal(lsAlert?.actionType, 'restart-app');
-  assert.equal(lsAlert?.actionLabel, '重启应用释放');
+  assert.equal(lsAlert?.actionType, 'tab');
+  assert.equal(lsAlert?.actionLabel, '查看进程');
+  assert.equal(lsAlert?.secondaryAction?.label, '调整限额');
   assert.ok(lsAlert?.metrics?.some(m => m.label === '常驻库' && m.value === '265 个'));
 
   const fdAlert = res.alert_details.find(a => a.title.includes('打开文件数'));
-  assert.equal(fdAlert?.actionType, 'restart-app');
+  assert.equal(fdAlert?.actionType, 'settings');
   assert.ok(fdAlert?.metrics?.some(m => m.label === '记录库' && m.value.includes('265库')));
 
   const renAlert = res.alert_details.find(a => a.title.includes('界面窗口'));
   assert.equal(renAlert?.actionType, 'reload-hub');
   assert.equal(renAlert?.actionLabel, '重载界面释放');
 
-  const html = renderAuxPanelHtml({ authToken: 'tok', version: '0.7.0', initialTab: 'monitor' });
+  // 彻底禁止监控页告警出现极端「重启应用释放」按钮
+  for (const a of res.alert_details) {
+    assert.notEqual(a.actionType, 'restart-app');
+    assert.ok(!String(a.actionLabel || '').includes('重启应用'));
+  }
+
+  const html = renderAuxPanelHtml({ authToken: 'tok', version: '0.8.4', initialTab: 'monitor' });
   assert.ok(html.includes('id="btn-silent-purge"'));
   assert.ok(html.includes('id="btn-reload-hub"'));
   assert.ok(html.includes('/api/memory/purge-silent'));
   assert.ok(html.includes('/api/memory/reload-hub'));
-  assert.ok(html.includes('/api/memory/restart-app'));
+  assert.ok(!html.includes('重启应用释放'));
+  assert.ok(!html.includes('/api/memory/restart-app'));
   assert.ok(html.includes('isPanelVisible'));
   assert.ok(html.includes('isHibernated'));
 });

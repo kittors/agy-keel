@@ -49,8 +49,8 @@ test('evaluateHealth enriches FD alert with handle breakdown, top hotspot titles
   assert.equal(res.status, 'WARN');
   const alert = res.alert_details[0];
   assert.ok(alert);
-  assert.equal(alert.actionType, 'restart-app');
-  assert.equal(alert.actionLabel, '重启应用释放');
+  assert.equal(alert.actionType, 'settings');
+  assert.equal(alert.actionLabel, '归档省磁盘');
   assert.ok(alert.detail.includes('2 个闲置高图会话'));
   assert.ok(alert.detail.includes('3 个陈旧 CLI 库'));
 
@@ -71,9 +71,9 @@ test('evaluateHealth enriches FD alert with handle breakdown, top hotspot titles
   assert.equal(alert.items?.[2]?.title, '离线沙盒排查');
   assert.ok(alert.items?.[2]?.sub?.includes('近期活跃'));
 
-  assert.equal(alert.secondaryAction?.label, '归档省磁盘');
-  assert.equal(alert.secondaryAction?.actionType, 'settings');
-  assert.equal(alert.secondaryAction?.actionCat, 'memory');
+  assert.equal(alert.secondaryAction?.label, '查看进程');
+  assert.equal(alert.secondaryAction?.actionType, 'tab');
+  assert.equal(alert.secondaryAction?.actionPart, 'ls');
 });
 
 test('evaluateHealth provides structured metrics and sub-items for memory, dupDb, renderer, and session tasks', () => {
@@ -144,7 +144,7 @@ test('evaluateHealth provides structured metrics and sub-items for memory, dupDb
   const lsAlert = res.alert_details.find(a => a.title.includes('核心引擎内存'));
   assert.ok(lsAlert?.metrics?.some(m => m.label === '内存增速' && m.value === '+380 MB/时'));
   assert.ok(lsAlert?.metrics?.some(m => m.label === '压缩内存' && m.value === '580 MB'));
-  assert.equal(lsAlert?.secondaryAction?.label, '查看进程');
+  assert.equal(lsAlert?.secondaryAction?.label, '调整限额');
 
   const dupAlert = res.alert_details.find(a => a.title.includes('重复打开'));
   assert.equal(dupAlert?.items?.[0]?.title, '重复连接测试会话');

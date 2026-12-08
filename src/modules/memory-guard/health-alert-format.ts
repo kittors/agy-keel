@@ -102,7 +102,7 @@ export function buildFdAlertPayload(
   lsFdsWarn: number,
   hotspots: FdHotspotsSummary | null,
   convSummaryMap: EvaluateHealthExtras['convSummaryMap']
-): { detail: string; extra: Partial<HealthAlertDetail> } {
+): { detail: string; actionLabel: string; extra: Partial<HealthAlertDetail> } {
   const brainFds = ls.brain_fds || 0;
   const convDbFds = ls.conv_db_fds || 0;
   const openDbCount = ls.open_conv_db_count || 0;
@@ -118,8 +118,8 @@ export function buildFdAlertPayload(
 
   const dbSummary = openDbCount > 0 ? `（含 ${openDbCount} 个常驻历史库与 ${fmtAlertInt(brainFds)} 个目录句柄）` : '';
   let detail = isCrit
-    ? `核心引擎已打开 ${fmtAlertInt(ls.total_fds)} 个句柄逼近系统上限${dbSummary}，重启应用才能彻底清空已泄漏句柄。`
-    : `核心引擎持有 ${fmtAlertInt(ls.total_fds)} 个句柄${dbSummary}；磁盘归档仅省硬盘空间，重启应用才能真正释放已打开句柄。`;
+    ? `核心引擎已打开 ${fmtAlertInt(ls.total_fds)} 个句柄逼近系统上限${dbSummary}，当前活跃任务可继续运行，空闲时重开应用可清空历史句柄。`
+    : `核心引擎持有 ${fmtAlertInt(ls.total_fds)} 个句柄${dbSummary}；当前任务不受影响，空闲时重开应用可彻底释放已打开句柄。`;
   const items: HealthAlertSubItem[] = [];
   let hasArchivable = false;
 
@@ -142,9 +142,9 @@ export function buildFdAlertPayload(
       if (hotspots.staleCliDbsCount > 0) {
         parts.push(`${hotspots.staleCliDbsCount} 个陈旧 CLI 库（${fmtAlertMb(hotspots.staleCliDbsMb)}）`);
       }
-      detail = `当前打开句柄已达预警线（${fmtAlertInt(lsFdsWarn)}）${dbSummary}，重启应用可立即清空已泄漏句柄；另检出 ${parts.join('与 ')} 可前往设置归档省磁盘。`;
+      detail = `当前打开句柄已达预警线（${fmtAlertInt(lsFdsWarn)}）${dbSummary}，另检出 ${parts.join('与 ')} 可前往设置归档省磁盘；空闲时重开应用可清空历史句柄。`;
     } else {
-      detail = `当前打开句柄已达预警线（${fmtAlertInt(lsFdsWarn)}）${dbSummary}；磁盘归档无法关闭进程已持有句柄，空闲时重启应用即可彻底归零。`;
+      detail = `当前打开句柄已达预警线（${fmtAlertInt(lsFdsWarn)}）${dbSummary}；当前任务不受影响，空闲时重开应用即可清空历史句柄。`;
     }
     const ranked = [...hotspots.brainHotspots].sort((a, b) => {
       if (a.eligible !== b.eligible) return a.eligible ? -1 : 1;
@@ -164,11 +164,13 @@ export function buildFdAlertPayload(
 
   return {
     detail,
+    actionLabel: hasArchivable ? '归档省磁盘' : '查看热点',
     extra: {
-      actionType: 'restart-app',
+      actionType: 'settings',
+      actionCat: 'memory',
       metrics,
       items: items.length > 0 ? items : undefined,
-      secondaryAction: { label: hasArchivable ? '归档省磁盘' : '全部热点', actionType: 'settings', actionTarget: 'settings-memory', actionCat: 'memory' }
+      secondaryAction: { label: '查看进程', actionType: 'tab', actionTarget: 'processes', actionPart: 'ls' }
     }
   };
 }
