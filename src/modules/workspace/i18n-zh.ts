@@ -194,7 +194,11 @@ export const CORE_ZH_DICT: Readonly<Record<string, string>> = Object.freeze({
   'Uninstall': '卸载',
   'Update': '更新',
   'Enable': '启用',
-  'Disable': '停用'
+  'Disable': '停用',
+  'Search or enter a URL': '搜索或输入网址',
+  'Search tabs, files and more': '搜索标签页、文件及更多内容',
+  'Open File': '打开文件',
+  'Side Question': '侧边提问'
 });
 
 export function loadMergedZhDict(customPath = CUSTOM_I18N_PATH): Record<string, string> {

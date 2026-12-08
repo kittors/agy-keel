@@ -3,13 +3,23 @@ import '../types.d.ts';
 const api = window.__AGY_KEEL__;
 if (api) {
   const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'PRE', 'CODE', 'TEXTAREA', 'SVG', 'CANVAS', 'IFRAME', 'PATH']);
-  const SKIP_SEL = 'pre,code,article,[class*="markdown"],[class*="prose"],[contenteditable="true"],[data-agy-ext-root],a[href^="/c/"]';
+  const SKIP_SEL = 'pre,code,article,[class*="markdown"],[class*="prose"],[contenteditable="true"],[data-agy-ext-root],a[href^="/c/"],.xterm,.monaco-editor,[role="log"]';
   const origMap = new Map<Node, string>();
   const extraDict: Record<string, string> = {};
   let merged: Record<string, string> | null = null;
   let lower: Record<string, string> | null = null;
   let lastRef: Record<string, string> | null | undefined = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let fullFetched = false;
+  let fullFetching = false;
+  let fetchRetries = 0;
+
+  const norm = (s: string): string => s
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/\u2026/g, '...')
+    .replace(/\s+/g, ' ')
+    .trim();
 
   const getDict = (): Record<string, string> | null => {
     const base = api.getBoot()?.i18nDict;
@@ -18,50 +28,66 @@ if (api) {
       lastRef = base;
       merged = Object.assign({}, extraDict, base || {});
       lower = {};
-      for (const k in merged) if (k.length >= 4) lower[k.toLowerCase()] = merged[k];
+      for (const k in merged) {
+        const nk = norm(k);
+        if (nk !== k && !merged[nk]) merged[nk] = merged[k];
+        if (nk.length >= 2) lower[nk.toLowerCase()] = merged[k];
+      }
     }
     return merged;
   };
 
   const lookup = (raw: string, d: Record<string, string>): string | null => {
-    const n = raw.replace(/\s+/g, ' ');
+    const n = norm(raw);
+    if (!n) return null;
     const h = d[n] || (n.endsWith('.') ? d[n.slice(0, -1)] : d[`${n}.`]);
     if (h) return h;
-    if (lower && n.length >= 4) {
+    if (lower && n.length >= 2) {
       const l = n.toLowerCase();
       return lower[l] || (l.endsWith('.') ? lower[l.slice(0, -1)] : lower[`${l}.`]) || null;
     }
     return null;
   };
 
-  const RULES: Array<[RegExp, (m: RegExpExecArray, d: Record<string, string>) => string]> = [
+  type I18nRule = [RegExp, (m: RegExpExecArray, tr: (s: string) => string | null, isAttr?: boolean) => string];
+  const BASE_RULES: I18nRule[] = [
     [/^Show\s+(\d+)\s+More$/i, m => `展开其余 ${m[1]} 项`],
     [/^(?:Show|See)\s+all\s*\((\d+)\)$/i, m => `查看全部 (${m[1]})`],
-    [/^(\d+)\s+tasks?\s+running$/i, m => `${m[1]} 个任务运行中`],
-    [/^(\d+)\s+files?\s+changed$/i, m => `已修改 ${m[1]} 个文件`],
-    [/^(\d+)\s+subagents?\s+running$/i, m => `${m[1]} 个子代理运行中`],
     [/^Thought for\s+(.+)$/i, m => `思考用时 ${m[1]}`],
-    [/^Worked for\s+(.+)$/i, m => `用时 ${m[1]}`],
-    [/^(\d+)\s+tools?\s+(enabled|disabled)$/i, m => `已${m[2][0] === 'e' || m[2][0] === 'E' ? '启用' : '停用'} ${m[1]} 个工具`],
-    [/^(\d+)\s+selected$/i, m => `已选 ${m[1]} 项`],
-    [/^Small holiday details through\s+(.+)$/i, m => `至 ${m[1]} 的节日小装饰`],
-    [/^Configure what the agent can do in local and .+ conversations\.?$/i, () => '配置智能体在本地和云端会话中可执行的操作。'],
-    [/^When toggled on,\s+(.+?)\s+collects usage data to help Google enhance performance and features\.?$/i, m => `开启后，${m[1]} 将收集使用数据以帮助 Google 改进性能与功能。`],
-    [/^Receive product updates, tips, and promotions from Google\s+(.+?)\s+via email\.?$/i, m => `通过邮件接收来自 Google ${m[1]} 的产品更新、使用技巧与活动信息。`],
-    [/^Manage\s+(.+?)\s+(?:desktop|app|application)\s+settings\.?$/i, m => `管理 ${m[1]} 应用设置。`],
-    [/^Choose\s+(.+?)'s Voice$/i, m => `选择 ${m[1]} 的语音`],
-    [/^(.+?)\s+\(experimental\)$/i, (m, d) => `${lookup(m[1], d) || m[1]}（实验性）`],
-    [/^(Organization|Project ID|Your plan):\s*(.+)$/i, m => `${m[1][0] === 'O' ? '组织' : m[1][0] === 'P' ? '项目 ID' : '当前方案'}：${m[2]}`]
+    [/^Worked for\s+(.+)$/i, m => `用时 ${m[1]}`]
   ];
+  const extraRules: I18nRule[] = [];
 
-  const translate = (raw: string, d: Record<string, string>): string | null => {
+  const translate = (raw: string, d: Record<string, string>, isAttr = false): string | null => {
     const exact = lookup(raw, d);
     if (exact) return exact;
-    for (const [re, fn] of RULES) {
-      const m = re.exec(raw);
-      if (m) return fn(m, d);
+    const n = norm(raw);
+    const tr = (s: string): string | null => lookup(s, d);
+    for (const [re, fn] of BASE_RULES) {
+      const m = re.exec(n);
+      if (m) {
+        const out = fn(m, tr, isAttr);
+        if (out) return out;
+      }
+    }
+    for (const [re, fn] of extraRules) {
+      const m = re.exec(n);
+      if (m) {
+        const out = fn(m, tr, isAttr);
+        if (out) return out;
+      }
     }
     return null;
+  };
+
+  const trAttr = (el: Element, attr: string, origAttr: string, d: Record<string, string>): void => {
+    const val = (el.getAttribute(attr) || '').trim();
+    if (!val || val.length > 520 || !/[A-Za-z]/.test(val)) return;
+    const mapped = translate(val, d, true);
+    if (mapped && mapped !== val) {
+      if (!el.hasAttribute(origAttr)) el.setAttribute(origAttr, val);
+      el.setAttribute(attr, mapped);
+    }
   };
 
   const run = (d: Record<string, string> | null | undefined): void => {
@@ -71,7 +97,7 @@ if (api) {
         const p = node.parentElement;
         if (!p || SKIP_TAGS.has(p.tagName) || p.closest(SKIP_SEL)) return NodeFilter.FILTER_REJECT;
         const v = node.nodeValue;
-        if (!v || v.length > 260) return NodeFilter.FILTER_SKIP;
+        if (!v || v.length > 520) return NodeFilter.FILTER_SKIP;
         const t = v.trim();
         return t && /[A-Za-z]/.test(t) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
       }
@@ -89,20 +115,38 @@ if (api) {
       }
     }
     document.querySelectorAll('input[placeholder],textarea[placeholder]').forEach(el => {
-      if (el.closest('[data-agy-ext-root]')) return;
-      const ph = (el.getAttribute('placeholder') || '').trim();
-      if (!ph || !/[A-Za-z]/.test(ph)) return;
-      const mapped = translate(ph, d);
-      if (mapped && mapped !== ph) {
-        if (!el.hasAttribute('data-keel-i18n-ph-orig')) el.setAttribute('data-keel-i18n-ph-orig', ph);
-        el.setAttribute('placeholder', mapped);
-      }
+      if (el.closest(SKIP_SEL)) return;
+      trAttr(el, 'placeholder', 'data-keel-i18n-ph-orig', d);
+    });
+    document.querySelectorAll('[title],[aria-label]').forEach(el => {
+      if (el.closest(SKIP_SEL)) return;
+      if (el.hasAttribute('title')) trAttr(el, 'title', 'data-keel-i18n-title-orig', d);
+      if (el.hasAttribute('aria-label')) trAttr(el, 'aria-label', 'data-keel-i18n-aria-orig', d);
     });
   };
 
   const schedule = (): void => {
     if (timer) return;
-    timer = setTimeout(() => { timer = null; run(getDict()); }, 100);
+    timer = setTimeout(() => { timer = null; run(getDict()); }, 40);
+  };
+
+  const fetchFullDict = (): void => {
+    if (fullFetched || fullFetching || !api.apiFetch) return;
+    fullFetching = true;
+    api.apiFetch<{ ok?: boolean; dict?: Record<string, string> }>('/api/i18n/dict')
+      .then(res => {
+        fullFetching = false;
+        if (res && res.ok && res.dict && typeof res.dict === 'object') {
+          fullFetched = true;
+          api.mergeI18nDict?.(res.dict);
+        } else if (fetchRetries++ < 2) {
+          setTimeout(fetchFullDict, 1800);
+        }
+      })
+      .catch(() => {
+        fullFetching = false;
+        if (fetchRetries++ < 2) setTimeout(fetchFullDict, 1800);
+      });
   };
 
   api.mergeI18nDict = (patch: Record<string, string>) => {
@@ -112,19 +156,39 @@ if (api) {
     schedule();
   };
 
+  api.addI18nRules = (rules: I18nRule[]) => {
+    if (!Array.isArray(rules) || !rules.length) return;
+    extraRules.length = 0;
+    for (const r of rules) extraRules.push(r);
+    schedule();
+  };
+
+  const restoreAttr = (attr: string, origAttr: string): void => {
+    document.querySelectorAll(`[${origAttr}]`).forEach(el => {
+      const orig = el.getAttribute(origAttr);
+      if (orig !== null) el.setAttribute(attr, orig);
+      el.removeAttribute(origAttr);
+    });
+  };
+
   api.registerSlice('i18n', {
-    init() { api.registerFastMutate?.('i18n', schedule); run(getDict()); },
-    onTick() { run(getDict()); },
+    init() {
+      api.registerFastMutate?.('i18n', schedule);
+      run(getDict());
+      fetchFullDict();
+    },
+    onTick() {
+      if (!fullFetched) fetchFullDict();
+      run(getDict());
+    },
     dispose() {
       if (timer) { clearTimeout(timer); timer = null; }
       api.unregisterFastMutate?.('i18n');
       for (const [node, orig] of origMap) try { if (node.parentNode) node.nodeValue = orig; } catch {}
       origMap.clear();
-      document.querySelectorAll('[data-keel-i18n-ph-orig]').forEach(el => {
-        const orig = el.getAttribute('data-keel-i18n-ph-orig');
-        if (orig) el.setAttribute('placeholder', orig);
-        el.removeAttribute('data-keel-i18n-ph-orig');
-      });
+      restoreAttr('placeholder', 'data-keel-i18n-ph-orig');
+      restoreAttr('title', 'data-keel-i18n-title-orig');
+      restoreAttr('aria-label', 'data-keel-i18n-aria-orig');
     }
   });
 }

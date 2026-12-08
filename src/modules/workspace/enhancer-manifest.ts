@@ -37,7 +37,7 @@ export const CLIENT_REMOTE_SLICE_PARTS: Record<string, readonly string[]> = {
   'ux-translate': ['ux/thinking-translate.ts'],
   'ux-btw': ['ux/btw-sidechat.ts'],
   'i18n-settings': ['i18n/dict-settings.ts'],
-  'i18n-ext': ['i18n/dict-ext.ts']
+  'i18n-ext': ['i18n/dict-ext.ts', 'i18n/rules-ext.ts']
 };
 
 export const CLIENT_SLICE_PARTS: Record<string, readonly string[]> = {

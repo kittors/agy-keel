@@ -88,6 +88,7 @@ export interface KeelClientApi {
   registerFastMutate(fnOrKey: FastMutateCallback | string, maybeFn?: FastMutateCallback): void;
   unregisterFastMutate(fnOrKey: FastMutateCallback | string): void;
   mergeI18nDict?: (patch: Record<string, string>) => void;
+  addI18nRules?: (rules: Array<[RegExp, (m: RegExpExecArray, tr: (s: string) => string | null, isAttr?: boolean) => string]>) => void;
   applyState(patch: Partial<KeelClientState>): void;
   getBoot(): KeelClientBoot | null;
   getState(): KeelClientState;
