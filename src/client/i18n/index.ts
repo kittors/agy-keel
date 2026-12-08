@@ -3,7 +3,7 @@ import '../types.d.ts';
 const api = window.__AGY_KEEL__;
 if (api) {
   const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'PRE', 'CODE', 'TEXTAREA', 'SVG', 'CANVAS', 'IFRAME', 'PATH']);
-  const SKIP_SEL = 'pre,code,article,[class*="markdown"],[class*="prose"],[contenteditable="true"],[data-agy-ext-root],a[href^="/c/"],.xterm,.monaco-editor,[role="log"]';
+  const SKIP_SEL = 'pre,code,article,[class*="markdown"],[class*="prose"],[contenteditable="true"],[data-agy-ext-root],a[href^="/c/"],.xterm,.monaco-editor,.cm-editor,[role="log"],.code-block,.code-line,.line-content,.line-number,.notebook-cell,[data-line-number],[data-line-start],[data-line-tokens],[data-diff-type],[data-file-uri],[data-testid="csv-file-viewer"],[data-testid="code-gutter"],[data-testid="code-gutter-diff"],[data-testid="file-title-name"],[data-testid="file-title-badge"],[data-testid="commentable-content"],[data-testid="agent-message-bubble"],[data-testid="automation-instructions-markdown"],[data-testid="coordinator-card-latest-line"],[data-testid="bottom-terminal-panel-active-shell"]';
   const origMap = new Map<Node, string>();
   const extraDict: Record<string, string> = {};
   let merged: Record<string, string> | null = null;
@@ -32,7 +32,7 @@ if (api) {
       for (const k in merged) {
         const nk = norm(k);
         if (nk !== k && !merged[nk]) merged[nk] = merged[k];
-        if (nk.length >= 2) lower[nk.toLowerCase()] = merged[k];
+        if (nk.includes(' ') && nk.length >= 4) lower[nk.toLowerCase()] = merged[k];
       }
     }
     return merged;
@@ -43,7 +43,7 @@ if (api) {
     if (!n) return null;
     const h = d[n] || (n.endsWith('.') ? d[n.slice(0, -1)] : d[`${n}.`]);
     if (h) return h;
-    if (lower && n.length >= 2) {
+    if (lower && n.includes(' ') && n.length >= 4) {
       const l = n.toLowerCase();
       return lower[l] || (l.endsWith('.') ? lower[l.slice(0, -1)] : lower[`${l}.`]) || null;
     }
@@ -84,6 +84,8 @@ if (api) {
       acceptNode(node) {
         const p = node.parentElement;
         if (!p || SKIP_TAGS.has(p.tagName) || p.closest(SKIP_SEL)) return NodeFilter.FILTER_REJECT;
+        if ((p.getAttribute('style') || '').includes('--syntax-')) return NodeFilter.FILTER_REJECT;
+        if (p.parentElement?.querySelector?.(':scope > [data-testid="file-tree-node-icon"]')) return NodeFilter.FILTER_REJECT;
         const v = node.nodeValue;
         if (!v || v.length > 520) return NodeFilter.FILTER_SKIP;
         const t = v.trim();

@@ -269,6 +269,10 @@ if (keelI18nApi) {
     }
   };
 
+  const SLOT_ENUM: Record<string, string> = {
+    remote: '远程', cloud: '云端', local: '本地', locally: '本地', remotely: '远程',
+    'in the cloud': '云端', 'on this computer': '本机', desktop: '桌面端', web: '网页端'
+  };
   const matchTemplate = (n: string, tr: TrFn, isAttr = false): string | null => {
     const ck = `${isAttr ? '1' : '0'}:${n}`;
     if (tplCache.has(ck)) return tplCache.get(ck) ?? null;
@@ -285,7 +289,7 @@ if (keelI18nApi) {
         let out = item.zh;
         for (let i = 0; i < item.slots.length; i++) {
           const raw = (m[i + 1] || '').trim();
-          let rep = raw.length <= 48 ? (tr(raw) || raw) : raw;
+          let rep = raw.length <= 48 ? (SLOT_ENUM[raw.toLowerCase()] || tr(raw) || raw) : raw;
           if (rep === raw && /\b(?:days?|hours?|minutes?|mins?|seconds?|secs?)\b/i.test(raw)) {
             rep = raw
               .replace(/\b(\d+)\s+days?\b/gi, '$1 天')

@@ -46,18 +46,6 @@ export const FULL_ZH_TEMPLATE_PARTS: readonly ReadonlyArray<readonly [string, st
   ZH_TPL_4
 ];
 
-const SLOT_ENUM_ZH: Readonly<Record<string, string>> = Object.freeze({
-  remote: '远程',
-  cloud: '云端',
-  local: '本地',
-  locally: '本地',
-  remotely: '远程',
-  'in the cloud': '云端',
-  'on this computer': '本机',
-  desktop: '桌面端',
-  web: '网页端'
-});
-
 let cachedDict: Record<string, string> | null = null;
 let cachedTemplates: Array<readonly [string, string]> | null = null;
 let cachedPath = '';
@@ -91,7 +79,7 @@ export function loadFullZhDict(customPath = CUSTOM_I18N_PATH): Record<string, st
   }
   const merged: Record<string, string> = {};
   for (const part of FULL_ZH_PARTS) Object.assign(merged, part);
-  Object.assign(merged, SLOT_ENUM_ZH, CORE_ZH_DICT);
+  Object.assign(merged, CORE_ZH_DICT);
   try {
     if (existsSync(customPath)) {
       const parsed = JSON.parse(readFileSync(customPath, 'utf8'));

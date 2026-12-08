@@ -122,7 +122,11 @@ test('client i18n slice translates text, placeholder, title, aria-label, Unicode
     { nodeValue: '3 lines added, 2 lines removed', parentElement: makeEl('SPAN'), parentNode: true },
     { nodeValue: 'Configure global network secrets and environment variables for your remote environments.', parentElement: makeEl('P'), parentNode: true },
     { nodeValue: 'Open Source', parentElement: makeEl('SPAN'), parentNode: true }, // 非属性通用短语不应误翻用户项目名
-    { nodeValue: 'Open File', parentElement: makeEl('CODE', {}, true), parentNode: true } // 代码块保护区
+    { nodeValue: 'Open File', parentElement: makeEl('CODE', {}, true), parentNode: true }, // 代码块保护区
+    { nodeValue: 'ok', parentElement: makeEl('SPAN'), parentNode: true }, // 小写短变量名绝不可误命中 OK
+    { nodeValue: 'agent', parentElement: makeEl('SPAN'), parentNode: true }, // 小写单单词绝不可误命中 Agent
+    { nodeValue: 'Agent', parentElement: makeEl('SPAN', { style: 'color: var(--syntax-type)' }), parentNode: true }, // 语法高亮 token 绝不可翻
+    { nodeValue: 'Name', parentElement: makeEl('SPAN', {}, true), parentNode: true } // .code-line / [data-line-tokens] 内绝不可翻
   ];
 
   const inputEl = makeEl('INPUT', { placeholder: 'Search or enter a URL', 'aria-label': 'Search for content to open' });
@@ -133,10 +137,10 @@ test('client i18n slice translates text, placeholder, title, aria-label, Unicode
   const holder: { slice: { init(): void; onTick(): void; dispose(): void } | null } = { slice: null };
   const fakeWindow = {
     __AGY_KEEL__: {
-      getBoot: () => ({ i18nDict: { 'Open File': '打开文件', 'Side Question': '侧边提问', 'Search or enter a URL': '搜索或输入网址', 'Search for content to open': '搜索要打开的内容', 'Loading...': '正在加载…', remote: '远程' } }),
+      getBoot: () => ({ i18nDict: { 'Open File': '打开文件', 'Side Question': '侧边提问', 'Search or enter a URL': '搜索或输入网址', 'Search for content to open': '搜索要打开的内容', 'Loading...': '正在加载…', OK: '确定', Agent: '智能体', Name: '名称' } }),
       apiFetch: async () => ({
         ok: true,
-        dict: { 'Open File': '打开文件', 'Side Question': '侧边提问', remote: '远程' },
+        dict: { 'Open File': '打开文件', 'Side Question': '侧边提问', OK: '确定', Agent: '智能体', Name: '名称' },
         templates: [
           ['Configure global network secrets and environment variables for your {0} environments.', '为你的 {0} 环境配置全局网络密钥和环境变量。']
         ]
@@ -185,6 +189,15 @@ test('client i18n slice translates text, placeholder, title, aria-label, Unicode
   assert.equal(textNodes[5].nodeValue, '为你的远程环境配置全局网络密钥和环境变量。');
   assert.equal(textNodes[6].nodeValue, 'Open Source');
   assert.equal(textNodes[7].nodeValue, 'Open File');
+  assert.equal(textNodes[8].nodeValue, 'ok');
+  assert.equal(textNodes[9].nodeValue, 'agent');
+  assert.equal(textNodes[10].nodeValue, 'Agent');
+  assert.equal(textNodes[11].nodeValue, 'Name');
+
+  // 确认代码/Diff/文件查看器与文件树全部结构隔离选择器已内置
+  for (const sel of ['.code-line', '.code-block', '.line-content', '[data-line-tokens]', '[data-diff-type]', '[data-file-uri]', '[data-testid="commentable-content"]', '[data-testid="agent-message-bubble"]', 'file-tree-node-icon', '--syntax-']) {
+    assert.ok(code.includes(sel), `i18n client missing code-protection guard: ${sel}`);
+  }
 
   assert.equal(inputEl.getAttribute('placeholder'), '搜索或输入网址');
   assert.equal(inputEl.getAttribute('aria-label'), '搜索要打开的内容');
