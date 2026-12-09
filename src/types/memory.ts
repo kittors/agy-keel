@@ -140,6 +140,45 @@ export interface SwapUsage {
   free_mb: number;
 }
 
+export interface SystemMemoryInfo {
+  total_mb: number;
+  free_mb: number;
+}
+
+export type MemoryPressureLevel = 'normal' | 'elevated' | 'high';
+export type MemoryPartTone = 'normal' | 'warn' | 'crit';
+
+export interface MemoryPressureInfo {
+  level: MemoryPressureLevel;
+  label: string;
+  app_ratio: number;
+  app_pct: number;
+  sys_total_mb: number;
+  sys_total_gb: number;
+  warn_mb: number;
+  crit_mb: number;
+  swap_warn_mb: number;
+  swap_elevated: boolean;
+  swap_boosted: boolean;
+  reason: string;
+  part_tones: {
+    ls: MemoryPartTone;
+    ren: MemoryPartTone;
+    gpu: MemoryPartTone;
+    sc: MemoryPartTone;
+    task: MemoryPartTone;
+  };
+}
+
+export interface QuickReclaimSummary {
+  closable_webviews: number;
+  duplicate_webviews: number;
+  render_cache_mb: number;
+  hot_sidecar: { pid: number; name: string; label: string; mem_mb: number } | null;
+  high_tasks: { count: number; total_mb: number } | null;
+  archivable_disk: { brain_count: number; cli_db_count: number; total_mb: number } | null;
+}
+
 export interface LsFdStats {
   total_fds: number;
   closed_sockets: number;
@@ -212,6 +251,7 @@ export interface MemorySnapshot {
   ag_core_mb: number;
   self_mem_mb: number;
   mem_source?: 'footprint' | 'cached_footprint' | 'rss';
+  sys_mem?: SystemMemoryInfo;
   swap: SwapUsage;
   language_server: (LsFdStats & {
     pid: number;
@@ -237,6 +277,8 @@ export interface MemorySnapshot {
   warnings: string[];
   criticals: string[];
   alert_details: HealthAlertDetail[];
+  mem_pressure?: MemoryPressureInfo;
+  quick_reclaim?: QuickReclaimSummary;
   growth_mb_per_hour?: number;
   renderer_pages?: Record<string, unknown>;
   closable_webviews?: {

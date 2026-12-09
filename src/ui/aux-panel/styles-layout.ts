@@ -56,120 +56,6 @@ export function renderAuxLayoutCss(): string {
       .mg-cdp-sub { font: 400 11.5px/16px var(--sn-sans); color: var(--sn-label2); }
       .mg-cdp-btn { flex: none; }
 
-      /* 可展开白话提醒卡片 */
-      .mg-alert-card {
-        border-radius: var(--sn-r-lg);
-        background: var(--sn-warning-bg); color: var(--sn-warning);
-        box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sn-warning) 22%, transparent);
-        padding: 4px;
-      }
-      .mg-alert-card[data-level="CRITICAL"] {
-        background: var(--sn-danger-bg); color: var(--sn-danger-ink);
-        box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sn-danger) 25%, transparent);
-      }
-      .mg-alert-card[data-level="SETTLED"] {
-        background: var(--sn-success-bg); color: var(--sn-success);
-        box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sn-success) 24%, transparent);
-      }
-      .mg-alert-top { display: flex; align-items: center; gap: 4px; }
-      .mg-alert-hd {
-        all: unset; box-sizing: border-box; flex: 1; min-width: 0;
-        display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 8px; cursor: pointer;
-        font: 500 12px/17px var(--sn-sans); transition: background-color 130ms var(--sn-ease-out);
-      }
-      .mg-alert-quick { flex: none; margin-right: 4px; min-width: 74px; }
-      @media (hover: hover) { .mg-alert-hd:hover { background: var(--sn-row-hover); } }
-      .mg-alert-txt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sn-label); font-weight: 500; }
-      .mg-alert-more { font: 500 11px/1 var(--sn-sans); opacity: .88; flex: none; }
-      .mg-alert-chev { display: inline-grid; place-items: center; opacity: .72; flex: none; transition: transform 180ms var(--sn-ease-out-strong), opacity 130ms var(--sn-ease-out); }
-      .mg-alert-card.is-open .mg-alert-chev { transform: rotate(180deg); opacity: 1; }
-
-      /* 告警详情 Satin 毛玻璃锚定浮窗：悬浮于告警条正下方，不推挤下方内容 */
-      .mg-alert-pop {
-        position: fixed; z-index: 9996;
-        display: flex; flex-direction: column;
-        border-radius: 14px;
-        background: var(--sn-overlay);
-        -webkit-backdrop-filter: blur(22px) saturate(180%);
-        backdrop-filter: blur(22px) saturate(180%);
-        box-shadow: var(--sn-menu-shadow);
-        color: var(--sn-label);
-        transform-origin: top center;
-        opacity: 0; scale: .97; translate: 0 -6px;
-        pointer-events: none; visibility: hidden;
-        overflow: hidden;
-        transition: opacity 150ms var(--sn-ease-out), scale 150ms var(--sn-ease-out), translate 150ms var(--sn-ease-out), visibility 0s linear 150ms;
-      }
-      .mg-alert-pop.is-open {
-        opacity: 1; scale: 1; translate: 0 0;
-        pointer-events: auto; visibility: visible;
-        transition: opacity 160ms var(--sn-ease-out), scale 220ms var(--sn-ease-out-strong), translate 220ms var(--sn-ease-out-strong), visibility 0s;
-      }
-      .mg-alert-pop-hd {
-        display: flex; align-items: center; gap: 7px; flex: none;
-        padding: 9px 10px 8px 14px;
-        border-bottom: 1px solid var(--sn-line);
-      }
-      .mg-alert-pop-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--sn-warning); }
-      .mg-alert-pop[data-level="CRITICAL"] .mg-alert-pop-dot { background: var(--sn-danger); }
-      .mg-alert-pop[data-level="SETTLED"] .mg-alert-pop-dot { background: var(--sn-success); }
-      .mg-alert-pop-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 12.5px/18px var(--sn-sans); color: var(--sn-label); }
-      .mg-alert-pop-badge {
-        flex: none; padding: 2px 7px; border-radius: var(--sn-r-full);
-        background: var(--sn-pill-bg); color: var(--sn-label2);
-        font: 500 10.5px/14px var(--sn-sans); font-variant-numeric: tabular-nums;
-      }
-      .mg-alert-pop[data-level="CRITICAL"] .mg-alert-pop-badge { background: var(--sn-danger-bg); color: var(--sn-danger-ink); }
-      .mg-alert-pop[data-level="WARN"] .mg-alert-pop-badge { background: var(--sn-warning-bg); color: var(--sn-warning); }
-      .mg-alert-pop[data-level="SETTLED"] .mg-alert-pop-badge { background: var(--sn-success-bg); color: var(--sn-success); }
-      .mg-alert-pop-x { flex: none; --sn-h: 24px; width: 24px; height: 24px; padding: 0; border-radius: 7px; color: var(--sn-label3); }
-      .mg-alert-list {
-        display: flex; flex-direction: column; gap: 4px;
-        padding: 8px 10px 12px;
-        overflow-y: auto; overscroll-behavior: contain; min-height: 0;
-      }
-      .mg-alert-list::-webkit-scrollbar { width: 5px; }
-      .mg-alert-list::-webkit-scrollbar-track { margin: 4px 0 8px; background: transparent; }
-      .mg-alert-list::-webkit-scrollbar-thumb { border-radius: 99px; background: color-mix(in srgb, var(--sn-label) 18%, transparent); }
-      .mg-alert-item { display: flex; flex-direction: column; gap: 8px; padding: 6px 4px; }
-      .mg-alert-item + .mg-alert-item { border-top: 1px solid var(--sn-line); padding-top: 11px; margin-top: 2px; }
-      .mg-alert-item-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
-      .mg-alert-lvl-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--sn-warning); }
-      .mg-alert-item[data-level="CRITICAL"] .mg-alert-lvl-dot { background: var(--sn-danger); }
-      .mg-alert-item-t { font: 500 12px/17px var(--sn-sans); color: var(--sn-label); min-width: 0; }
-      .mg-alert-item-d { font: 400 11.5px/17px var(--sn-sans); color: var(--sn-label2); }
-      .mg-alert-metrics { display: flex; flex-wrap: wrap; gap: 5px; }
-      .mg-alert-chip {
-        display: inline-flex; align-items: baseline; gap: 5px; padding: 3px 8px; border-radius: 6px;
-        background: var(--sn-pill-bg);
-        box-shadow: inset 0 0 0 1px var(--sn-line);
-        font: 400 11px/15px var(--sn-sans); font-variant-numeric: tabular-nums;
-      }
-      .mg-alert-chip-k { color: var(--sn-label3); }
-      .mg-alert-chip-v { font-weight: 500; color: var(--sn-label); }
-      .mg-alert-chip.is-warn .mg-alert-chip-v { color: var(--sn-warning); }
-      .mg-alert-chip.is-crit .mg-alert-chip-v { color: var(--sn-danger-ink); }
-      .mg-alert-chip.is-ok .mg-alert-chip-v { color: var(--sn-success); }
-      .mg-alert-sublist {
-        display: flex; flex-direction: column; border-radius: 8px; overflow: hidden;
-        background: color-mix(in srgb, var(--sn-raised) 74%, transparent);
-        box-shadow: inset 0 0 0 1px var(--sn-line);
-      }
-      .mg-alert-subrow {
-        display: flex; align-items: center; justify-content: space-between; gap: 10px;
-        padding: 6px 9px; min-width: 0;
-      }
-      .mg-alert-subrow + .mg-alert-subrow { border-top: 1px solid var(--sn-line); }
-      .mg-alert-sub-l { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 1px; }
-      .mg-alert-sub-t { font: 500 11.5px/16px var(--sn-sans); color: var(--sn-label); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .mg-alert-sub-s { font: 400 10.5px/14px var(--sn-sans); color: var(--sn-label3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .mg-alert-sub-m { flex: none; font: 500 11px/15px var(--sn-sans); font-variant-numeric: tabular-nums; color: var(--sn-label2); white-space: nowrap; }
-      .mg-alert-subrow.is-warn .mg-alert-sub-m { color: var(--sn-warning); }
-      .mg-alert-subrow.is-crit .mg-alert-sub-m { color: var(--sn-danger-ink); }
-      .mg-alert-item-foot { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; padding-top: 2px; }
-      .mg-alert-act { flex: none; min-width: 74px; }
-      .mg-alert-sec { flex: none; }
-
       /* 纯白发丝描边单层卡片 */
       .mg-card {
         background: var(--sn-raised); border-radius: var(--sn-r-lg);
@@ -178,16 +64,59 @@ export function renderAuxLayoutCss(): string {
       }
       .keel-card-hd { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 
-      /* 监控总览 */
-      .mg-hero-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+      /* 监控总览：自适应设备内存压力着色 + 前置快速清理工作台 */
+      .mg-hero-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+      .mg-hero-title-wrap { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
       .mg-kicker { font: 500 12px/16px var(--sn-sans); color: var(--sn-label3); white-space: nowrap; }
+      .mg-pressure-pill {
+        display: inline-flex; align-items: center; height: 17px; padding: 0 6px; border-radius: var(--sn-r-full);
+        font: 500 10.5px/1 var(--sn-sans); white-space: nowrap;
+        transition: background-color 180ms var(--sn-ease-out), color 180ms var(--sn-ease-out);
+      }
+      .mg-pressure-pill[hidden] { display: none; }
+      .mg-pressure-pill[data-tone="warn"] { background: var(--sn-warning-bg); color: var(--sn-warning); }
+      .mg-pressure-pill[data-tone="crit"] { background: var(--sn-danger-bg); color: var(--sn-danger-ink); }
       .mg-swap-note { font: 400 11px/16px var(--sn-sans); font-variant-numeric: tabular-nums; color: var(--sn-label3); white-space: nowrap; }
       .mg-hero-row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-top: -4px; }
-      .mg-hero-left { display: inline-flex; align-items: baseline; gap: 5px; min-width: 0; }
-      .mg-hero-num { font: 600 30px/34px var(--sn-sans); letter-spacing: -.028em; font-variant-numeric: tabular-nums; color: var(--sn-label); white-space: nowrap; }
-      .mg-hero-unit { font: 500 13px/20px var(--sn-sans); color: var(--sn-label3); }
+      .mg-hero-left { display: inline-flex; align-items: baseline; gap: 5px; min-width: 0; cursor: default; }
+      .mg-hero-num {
+        font: 600 30px/34px var(--sn-sans); letter-spacing: -.028em; font-variant-numeric: tabular-nums;
+        color: var(--sn-label); white-space: nowrap;
+        transition: color 240ms var(--sn-ease-out);
+      }
+      .mg-hero-num[data-tone="warn"] { color: var(--sn-warning); }
+      .mg-hero-num[data-tone="crit"] { color: var(--sn-danger-ink); }
+      .mg-hero-unit { font: 500 13px/20px var(--sn-sans); color: var(--sn-label3); transition: color 240ms var(--sn-ease-out); }
+      .mg-hero-unit[data-tone="warn"] { color: color-mix(in srgb, var(--sn-warning) 78%, var(--sn-label3)); }
+      .mg-hero-unit[data-tone="crit"] { color: color-mix(in srgb, var(--sn-danger-ink) 78%, var(--sn-label3)); }
       .mg-delta-badge { margin-left: 4px; padding: 2px 7px; border-radius: var(--sn-r-full); background: var(--sn-success-bg); color: var(--sn-success); font: 500 11px/15px var(--sn-sans); font-variant-numeric: tabular-nums; animation: mg-delta-pop 2.6s var(--sn-ease-out) forwards; }
-      .mg-hero-sub { font: 400 11.5px/16px var(--sn-sans); font-variant-numeric: tabular-nums; color: var(--sn-label3); white-space: nowrap; }
+      .mg-hero-sub { font: 400 11.5px/16px var(--sn-sans); font-variant-numeric: tabular-nums; color: var(--sn-label3); white-space: nowrap; transition: color 180ms var(--sn-ease-out); }
+      .mg-hero-sub.tone-warn { color: var(--sn-warning); }
+
+      .mg-hero-foot {
+        display: flex; flex-direction: column; gap: 8px;
+        padding-top: 12px; margin-top: 2px;
+        border-top: 1px solid var(--sn-line);
+      }
+      .mg-btn-tag {
+        display: inline-flex; align-items: center; height: 17px; padding: 0 6px; border-radius: var(--sn-r-full);
+        background: rgba(255, 255, 255, .2); color: inherit;
+        font: 500 10.5px/1 var(--sn-sans); font-variant-numeric: tabular-nums; white-space: nowrap;
+      }
+      [data-theme="dark"] .sn-primary .mg-btn-tag { background: rgba(0, 0, 0, .2); }
+      .mg-btn-tag[hidden] { display: none; }
+      .mg-btn-tag.is-soft { background: var(--sn-pill-bg); color: var(--sn-label2); }
+      .mg-reclaim-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+      .mg-reclaim-bar[hidden] { display: none; }
+      .mg-reclaim-chip {
+        --sn-h: 26px; --sn-px: 9px; --sn-r: 7px;
+        font: 500 11px/1 var(--sn-sans); font-variant-numeric: tabular-nums;
+        max-width: 100%;
+      }
+      .mg-reclaim-chip .sn-txt { gap: 5px; max-width: 100%; }
+      .mg-reclaim-val { color: var(--sn-label3); font-weight: 500; }
+      .mg-reclaim-chip.is-warn .mg-reclaim-val { color: var(--sn-warning); }
+      .mg-reclaim-chip.sn-danger-soft .mg-reclaim-val { color: inherit; }
 
       .mg-bar-wrap { display: flex; flex-direction: column; gap: 10px; }
       .mg-seg-bar { display: flex; align-items: stretch; gap: 3px; height: 7px; width: 100%; }

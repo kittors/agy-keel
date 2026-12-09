@@ -130,8 +130,9 @@ test('Aux Panel and Settings UI include concurrency pill, exact tooltips, reliev
   const aux = renderAuxPanelHtml({ authToken: 't', version: '0.4.0' });
   assert.ok(aux.includes('keel-rpm-pill'));
   assert.ok(aux.includes('req-sum-rpm'));
-  assert.ok(aux.includes('alert-quick-act'));
-  assert.ok(aux.includes('/api/memory/relieve'));
+  assert.ok(aux.includes('btn-silent-purge'));
+  assert.ok(aux.includes('/api/memory/purge-silent'));
+  assert.ok(aux.includes('quick-reclaim-bar'));
   assert.ok(aux.includes('fmtExactCostTip'));
   assert.ok(aux.includes('settings-upd-dot'));
 

@@ -60,31 +60,18 @@ export function renderAuxPanelTemplate(params: AuxTemplateParams): string {
       <section id="pane-monitor" class="mg-pane is-narrow" role="tabpanel"${safeTab !== 'monitor' ? ' hidden' : ''}>
         <div id="monitor-skel" class="keel-tab-stage"></div>
         <div id="monitor-real" class="keel-tab-stage" hidden>
-        <div id="alert-card" class="mg-alert-card" hidden>
-          <div class="mg-alert-top">
-            <button id="alert-toggle" type="button" class="sn-item mg-alert-hd" aria-expanded="false" aria-haspopup="dialog" aria-controls="alert-popover">
-              ${icons.warning}
-              <span id="alert-text" class="mg-alert-txt"></span>
-              <span id="alert-more" class="mg-alert-more"></span>
-              <span class="mg-alert-chev">${icons.chevronDown}</span>
-            </button>
-            <button id="alert-quick-act" type="button" class="sn-btn sn-soft sn-sm mg-alert-quick" hidden>
-              <span class="sn-txt">一键瘦身</span>
-              <span class="mg-busy-layer">${loaderArc}</span>
-              <span class="mg-ok-layer">${icons.check}<span class="mg-ok-txt">已完成</span></span>
-            </button>
-          </div>
-        </div>
-
-        <div class="mg-card">
+        <div class="mg-card mg-hero-card">
           <div class="mg-hero-top">
-            <span class="mg-kicker">应用总内存</span>
-            <span id="hero-swap" class="mg-swap-note">虚拟内存 --</span>
+            <div class="mg-hero-title-wrap">
+              <span class="mg-kicker">应用总内存</span>
+              <span id="hero-pressure-pill" class="mg-pressure-pill" hidden></span>
+            </div>
+            <span id="hero-sys-cap" class="mg-swap-note">--</span>
           </div>
           <div class="mg-hero-row">
             <div class="mg-hero-left">
-              <span id="hero-total-num" class="mg-hero-num">--</span>
-              <span id="hero-total-unit" class="mg-hero-unit">MB</span>
+              <span id="hero-total-num" class="mg-hero-num" data-tone="normal">--</span>
+              <span id="hero-total-unit" class="mg-hero-unit" data-tone="normal">MB</span>
               <span id="hero-delta" class="mg-delta-badge" hidden></span>
             </div>
             <div id="hero-active" class="mg-hero-sub">--</div>
@@ -119,6 +106,21 @@ export function renderAuxPanelTemplate(params: AuxTemplateParams): string {
                 <span id="leg-task" class="mg-legend-val">--</span>
               </button>
             </div>
+          </div>
+          <div class="mg-hero-foot">
+            <div class="mg-actions">
+              <button id="btn-silent-purge" type="button" class="sn-btn sn-primary" data-tip="销毁后台僵尸与重复预览页并做主窗口压力清扫（不刷新主界面、不重启应用、任务零中断）">
+                <span class="sn-txt"><span class="sn-txt-lbl">无感释放内存</span><span id="btn-purge-tag" class="mg-btn-tag" hidden></span></span>
+                <span class="mg-busy-layer">${loaderArc}<span>释放中</span></span>
+                <span class="mg-ok-layer">${icons.check}<span class="mg-ok-txt">已释放</span></span>
+              </button>
+              <button id="btn-reload-hub" type="button" class="sn-btn sn-secondary" data-tip="进一步重载主界面清空残留渲染缓存（不重启核心引擎、不断后台会话）">
+                <span class="sn-txt"><span class="sn-txt-lbl">重载界面</span><span id="btn-reload-tag" class="mg-btn-tag is-soft" hidden></span></span>
+                <span class="mg-busy-layer">${loaderMatrix}<span>重载中</span></span>
+                <span class="mg-ok-layer">${icons.check}<span class="mg-ok-txt">已重载</span></span>
+              </button>
+            </div>
+            <div id="quick-reclaim-bar" class="mg-reclaim-bar" hidden></div>
           </div>
         </div>
 
@@ -158,19 +160,6 @@ export function renderAuxPanelTemplate(params: AuxTemplateParams): string {
             <span class="mg-chart-key"><span class="mg-line-key"></span>核心引擎内存</span>
             <span class="mg-chart-key"><span class="mg-line-key fd"></span>文件打开数</span>
           </div>
-        </div>
-
-        <div class="mg-actions">
-          <button id="btn-silent-purge" type="button" class="sn-btn sn-primary" data-tip="销毁后台僵尸与重复预览页并做主窗口压力清扫（不刷新主界面、不重启应用、任务零中断）">
-            <span class="sn-txt">无感释放内存</span>
-            <span class="mg-busy-layer">${loaderArc}<span>释放中</span></span>
-            <span class="mg-ok-layer">${icons.check}<span class="mg-ok-txt">已释放</span></span>
-          </button>
-          <button id="btn-reload-hub" type="button" class="sn-btn sn-secondary" data-tip="进一步重载主界面清空残留渲染缓存（不重启核心引擎、不断后台会话）">
-            <span class="sn-txt">重载界面</span>
-            <span class="mg-busy-layer">${loaderMatrix}<span>重载中</span></span>
-            <span class="mg-ok-layer">${icons.check}<span class="mg-ok-txt">已重载</span></span>
-          </button>
         </div>
         </div>
       </section>
@@ -220,15 +209,6 @@ export function renderAuxPanelTemplate(params: AuxTemplateParams): string {
     <div id="keel-tip" class="sn-tip" role="tooltip"></div>
     <div id="keel-ch-tip" class="sn-ch-tip" aria-hidden="true"></div>
     <div id="keel-dp-panel" class="sn-pk-panel" role="dialog" aria-label="选择日期范围" aria-hidden="true"></div>
-    <div id="alert-popover" class="mg-alert-pop" role="dialog" aria-label="运行提醒详情" aria-hidden="true">
-      <div class="mg-alert-pop-hd">
-        <span id="alert-pop-dot" class="mg-alert-pop-dot"></span>
-        <span id="alert-pop-title" class="mg-alert-pop-title">运行提醒</span>
-        <span id="alert-pop-badge" class="mg-alert-pop-badge" hidden></span>
-        <button id="alert-pop-close" type="button" class="sn-btn sn-ghost sn-ibtn mg-alert-pop-x" aria-label="关闭提醒详情">${icons.x}</button>
-      </div>
-      <div id="alert-list" class="mg-alert-list"></div>
-    </div>
     <div id="keel-toast" class="keel-toast" role="status" aria-live="polite" aria-hidden="true"></div>
   </div>
   <script>${fullScript}</script>

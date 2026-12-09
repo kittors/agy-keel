@@ -159,23 +159,19 @@ test('evaluateHealth provides structured metrics and sub-items for memory, dupDb
   assert.ok(taskAlert?.items?.[0]?.sub?.includes('PID 401'));
 });
 
-test('aux-panel renders floating anchored alert popover with metrics, hotspot rows, and settled hold hysteresis', () => {
-  const html = renderAuxPanelHtml({ authToken: 'tok', version: '0.5.3', initialTab: 'monitor' });
-  assert.ok(html.includes('id="alert-popover"'));
-  assert.ok(html.includes('id="alert-pop-close" type="button" class="sn-btn sn-ghost sn-ibtn mg-alert-pop-x"'));
-  assert.ok(html.includes('.mg-alert-pop {'));
-  assert.ok(html.includes('position: fixed; z-index: 9996;'));
-  assert.ok(!html.includes('class="mg-alert-drawer"'), 'alert details should render in a floating popover rather than an inline push-down drawer');
-  assert.ok(html.includes('function placeAlertPopover()'));
-  assert.ok(html.includes('function closeAlertPopover()'));
-  assert.ok(html.includes('.mg-alert-metrics'));
-  assert.ok(html.includes('.mg-alert-chip'));
-  assert.ok(html.includes('.mg-alert-sublist'));
-  assert.ok(html.includes('.mg-alert-card[data-level="SETTLED"]'));
-  assert.ok(html.includes('lastExpandedAlertDetails'));
-  assert.ok(html.includes('指标已回落至预警线以下'));
-  assert.ok(html.includes('const singleMode = displayDetails.length === 1;'));
-  assert.ok(html.includes('item.secondaryAction'));
+test('aux-panel replaces top alert banner with adaptive hero pressure coloring and front-loaded quick reclaim workspace', () => {
+  const html = renderAuxPanelHtml({ authToken: 'tok', version: '0.8.6', initialTab: 'monitor' });
+  assert.ok(!html.includes('id="alert-card"'), 'top alert banner should be removed from monitor view');
+  assert.ok(!html.includes('id="alert-popover"'), 'floating alert popover should be removed from monitor view');
+  assert.ok(html.includes('id="hero-total-num" class="mg-hero-num" data-tone="normal"'));
+  assert.ok(html.includes('id="hero-pressure-pill"'));
+  assert.ok(html.includes('id="hero-sys-cap"'));
+  assert.ok(html.includes('class="mg-hero-foot"'));
+  assert.ok(html.includes('id="btn-silent-purge"'));
+  assert.ok(html.includes('id="btn-reload-hub"'));
+  assert.ok(html.includes('id="quick-reclaim-bar"'));
+  assert.ok(html.includes('.mg-hero-num[data-tone="warn"]'));
+  assert.ok(html.includes('.mg-hero-num[data-tone="crit"]'));
 });
 
 test('evaluateHealth honors full eligibleBrainMb / eligibleBrainPngCount summary even when hotspot list is truncated', () => {

@@ -1,5 +1,12 @@
 import type { MemoryGuardConfig } from '../../types/config.ts';
-import type { HealthAlertDetail, HealthAlertMetric, HealthAlertSubItem, MemorySnapshot } from '../../types/memory.ts';
+import type {
+  HealthAlertDetail,
+  HealthAlertMetric,
+  HealthAlertSubItem,
+  MemoryPressureInfo,
+  MemorySnapshot,
+  QuickReclaimSummary
+} from '../../types/memory.ts';
 import {
   buildFdAlertPayload,
   buildLsMemMetrics,
@@ -11,6 +18,11 @@ import {
   type FdHotspotSummaryItem,
   type FdHotspotsSummary
 } from './health-alert-format.ts';
+import {
+  buildQuickReclaimSummary,
+  computeAdaptiveMemoryThresholds,
+  evaluateMemoryPressure
+} from './mem-pressure.ts';
 import { humanizeSidecarName } from './task-classifier.ts';
 
 export type { EvaluateHealthExtras, FdHotspotSummaryItem, FdHotspotsSummary };
@@ -28,7 +40,14 @@ export function evaluateHealth(
   memCfg: Partial<MemoryGuardConfig> = {},
   selfMemWarnMb = 120,
   extras: EvaluateHealthExtras = {}
-): { status: 'HEALTHY' | 'WARN' | 'CRITICAL'; warnings: string[]; criticals: string[]; alert_details: HealthAlertDetail[] } {
+): {
+  status: 'HEALTHY' | 'WARN' | 'CRITICAL';
+  warnings: string[];
+  criticals: string[];
+  alert_details: HealthAlertDetail[];
+  mem_pressure: MemoryPressureInfo;
+  quick_reclaim: QuickReclaimSummary;
+} {
   const warnings: string[] = [];
   const criticals: string[] = [];
   const alertEntries: Array<{ weight: number; detail: HealthAlertDetail }> = [];
@@ -53,19 +72,32 @@ export function evaluateHealth(
   const hotspots = extras.hotspots || null;
   const convSummaryMap = extras.convSummaryMap || null;
   const rendererPages = extras.rendererPages || (snap.renderer_pages as EvaluateHealthExtras['rendererPages']) || null;
-  const lsMemWarn = Number(memCfg.lsMemWarnMb || 3200);
-  const lsMemCrit = Number(memCfg.lsMemCritMb || 4500);
+  const memPressure = evaluateMemoryPressure(snap, memCfg, selfMemWarnMb);
+  const quickReclaim = buildQuickReclaimSummary(snap, hotspots, memCfg);
+
+  const hasSysMem = Number.isFinite(Number(snap.sys_mem?.total_mb)) && Number(snap.sys_mem?.total_mb) >= 2048;
+  const adaptive = hasSysMem ? computeAdaptiveMemoryThresholds(snap.sys_mem?.total_mb, memCfg) : null;
+  const isLargeRam = Boolean(adaptive && adaptive.ramScale > 1.05);
+
+  const baseLsWarn = Number(memCfg.lsMemWarnMb || 3200);
+  const baseLsCrit = Number(memCfg.lsMemCritMb || 4500);
+  const lsMemWarn = isLargeRam ? Math.max(baseLsWarn, Math.round(adaptive!.warnMb * 0.62)) : baseLsWarn;
+  const lsMemCrit = isLargeRam ? Math.max(baseLsCrit, Math.round(adaptive!.critMb * 0.68)) : baseLsCrit;
   const lsFdsWarn = Number(memCfg.lsFdsWarn || 3000);
   const lsFdsCrit = Number(memCfg.lsFdsCrit || 4500);
   const closedWarn = Number(memCfg.closedSocketsWarn || 30);
   const closedCrit = Number(memCfg.closedSocketsCrit || 80);
   const dupDbWarn = Number(memCfg.dupDbWarn || 6);
   const rpcWarn = Number(memCfg.rpcListConvRpmWarn || 30);
-  const rendererWarn = Number(memCfg.rendererMemWarnMb || 2400);
+  const baseRenWarn = Number(memCfg.rendererMemWarnMb || 2400);
+  const rendererWarn = isLargeRam ? Math.max(baseRenWarn, Math.round(adaptive!.warnMb * 0.36)) : baseRenWarn;
   const sidecarWarn = Number(memCfg.sidecarMemWarnMb || 260);
-  const swapWarn = Number(memCfg.swapUsedWarnMb || 8192);
-  const taskWarn = Number(memCfg.taskMemWarnMb || 2500);
-  const taskCrit = Number(memCfg.taskMemCritMb || 6000);
+  const baseSwapWarn = Number(memCfg.swapUsedWarnMb || 8192);
+  const swapWarn = adaptive ? Math.max(baseSwapWarn, adaptive.swapWarnMb) : baseSwapWarn;
+  const baseTaskWarn = Number(memCfg.taskMemWarnMb || 2500);
+  const baseTaskCrit = Number(memCfg.taskMemCritMb || 6000);
+  const taskWarn = isLargeRam ? Math.max(baseTaskWarn, Math.round(adaptive!.warnMb * 0.42)) : baseTaskWarn;
+  const taskCrit = isLargeRam ? Math.max(baseTaskCrit, Math.round(adaptive!.critMb * 0.6)) : baseTaskCrit;
 
   if (ls) {
     const activeLimitMb = ls.has_gomemlimit ? parseLimitMb(ls.gomemlimit_value) : 0;
@@ -315,6 +347,17 @@ export function evaluateHealth(
 
   alertEntries.sort((a, b) => b.weight - a.weight);
   const alertDetails = alertEntries.map(e => e.detail);
-  const status = criticals.length > 0 ? 'CRITICAL' : (warnings.length > 0 ? 'WARN' : 'HEALTHY');
-  return { status, warnings, criticals, alert_details: alertDetails };
+  const pressureCritical = hasSysMem && memPressure.level === 'high';
+  const pressureWarn = hasSysMem && memPressure.level === 'elevated';
+  const status = (criticals.length > 0 || pressureCritical)
+    ? 'CRITICAL'
+    : ((warnings.length > 0 || pressureWarn) ? 'WARN' : 'HEALTHY');
+  return {
+    status,
+    warnings,
+    criticals,
+    alert_details: alertDetails,
+    mem_pressure: memPressure,
+    quick_reclaim: quickReclaim
+  };
 }

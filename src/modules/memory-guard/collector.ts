@@ -1,3 +1,4 @@
+import { freemem, totalmem } from 'node:os';
 import { dirname } from 'node:path';
 import { readConversationSummaryIndex } from '../../core/conv-summary-index.ts';
 import type { MemoryGuardConfig } from '../../types/config.ts';
@@ -295,13 +296,17 @@ export async function collectSystemSnapshot({
   const selfProc = sidecars.find(s => s.isSelf);
   const selfMemMb = selfProc ? selfProc.mem_mb : Number((process.memoryUsage().rss / (1024 * 1024)).toFixed(1));
 
-  const baseSnap: Omit<MemorySnapshot, 'status' | 'warnings' | 'criticals' | 'alert_details'> = {
+  const sysTotalMb = Math.max(1024, Math.round(totalmem() / (1024 * 1024)));
+  const sysFreeMb = Math.max(0, Math.round(freemem() / (1024 * 1024)));
+
+  const baseSnap: Omit<MemorySnapshot, 'status' | 'warnings' | 'criticals' | 'alert_details' | 'mem_pressure' | 'quick_reclaim'> = {
     timestamp: new Date().toISOString(),
     ts: Math.floor(Date.now() / 1000),
     ag_total_mb: agTotalMb,
     ag_core_mb: agCoreMb,
     self_mem_mb: selfMemMb,
     mem_source: memSource,
+    sys_mem: { total_mb: sysTotalMb, free_mb: sysFreeMb },
     swap,
     language_server: lsProc ? {
       pid: lsProc.pid,

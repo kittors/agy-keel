@@ -282,7 +282,6 @@ export function renderAuxClientInteractionsScript(): string {
     '    activeTab = next;',
     '    disarmAllConfirmBtns(null);',
     '    closeAllDropdowns(null);',
-    '    if (typeof closeAlertPopover === "function") closeAlertPopover();',
     '    hideChartTip();',
     '    if (syncUrl !== false && window.history && history.replaceState) {',
     '      try { const u = new URL(location.href); u.searchParams.set("tab", next); history.replaceState(null, "", u.pathname + u.search); } catch (_e) {}',

@@ -33,15 +33,25 @@ export function renderFoundationComponentsCss(): string {
   .sn-ibtn::after { content: ""; position: absolute; left: 50%; top: 50%; width: 32px; height: 32px; transform: translate(-50%, -50%); }
   .sn-ibtn:active:not(:disabled) { transform: scale(var(--sn-press-icon)); }
 
-  .sn-btn .sn-txt { display: inline-flex; align-items: center; justify-content: center; gap: 6px; transition: opacity 160ms var(--sn-ease-out), transform 200ms var(--sn-ease-out-strong); }
+  .sn-btn .sn-txt {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    transition: opacity 95ms var(--sn-ease-out) 35ms, transform 140ms var(--sn-ease-out-strong) 35ms;
+  }
   .sn-btn .mg-busy-layer, .sn-btn .mg-ok-layer {
     position: absolute; inset: 0; display: inline-flex; align-items: center; justify-content: center; gap: 4px;
-    padding: 0 6px; pointer-events: none; white-space: nowrap; overflow: hidden; opacity: 0; transform: translateY(5px) scale(.94);
-    transition: opacity 160ms var(--sn-ease-out), transform 220ms var(--sn-ease-out-strong);
+    padding: 0 6px; pointer-events: none; white-space: nowrap; overflow: hidden; opacity: 0; transform: translateY(3px) scale(.96);
+    transition: opacity 40ms var(--sn-ease-out) 0ms, transform 60ms var(--sn-ease-out) 0ms;
   }
-  .sn-btn .mg-ok-layer .sn-ic { transform: scale(.55); transition: transform 280ms var(--sn-ease-overshoot); }
-  .sn-btn.sn-busy .sn-txt, .sn-btn.sn-ok .sn-txt { opacity: 0; transform: translateY(-5px) scale(.95); }
-  .sn-btn.sn-busy .mg-busy-layer, .sn-btn.sn-ok .mg-ok-layer { opacity: 1; transform: none; }
+  .sn-btn .mg-ok-layer .sn-ic { transform: scale(.65); transition: transform 200ms var(--sn-ease-overshoot) 35ms; }
+  .sn-btn.sn-secondary.sn-ok .mg-ok-layer, .sn-btn.sn-soft.sn-ok .mg-ok-layer { color: var(--sn-success); }
+  .sn-btn.sn-busy .sn-txt, .sn-btn.sn-ok .sn-txt {
+    opacity: 0; transform: translateY(-3px) scale(.96);
+    transition: opacity 40ms var(--sn-ease-out) 0ms, transform 60ms var(--sn-ease-out) 0ms;
+  }
+  .sn-btn.sn-busy .mg-busy-layer, .sn-btn.sn-ok .mg-ok-layer {
+    opacity: 1; transform: none;
+    transition: opacity 95ms var(--sn-ease-out) 35ms, transform 140ms var(--sn-ease-out-strong) 35ms;
+  }
   .sn-btn.sn-ok .mg-ok-layer .sn-ic { transform: scale(1); }
   .sn-btn.sn-busy, .sn-btn.sn-ok { pointer-events: none; }
   .sn-btn.mg-shake { animation: mg-shake 360ms var(--sn-ease-out); }

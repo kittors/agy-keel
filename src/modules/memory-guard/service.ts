@@ -108,6 +108,8 @@ export function createMemoryGuardModule({
     snap.warnings = health.warnings;
     snap.criticals = health.criticals;
     snap.alert_details = health.alert_details;
+    snap.mem_pressure = health.mem_pressure;
+    snap.quick_reclaim = health.quick_reclaim;
   }
 
   async function refreshHotspots({ forceRescan = false } = {}): Promise<Awaited<ReturnType<typeof scanFdHotspotsAsync>>> {
@@ -204,11 +206,11 @@ export function createMemoryGuardModule({
         const deduped = await cdpHub.dedupeZombieWebviews().catch(() => ({ ok: false, closedCount: 0, closedTitles: [] as string[] }));
         if (deduped.closedCount > 0) appendAlert('HEAL', `自动去重释放 ${deduped.closedCount} 个重复后台预览页`);
       }
-      if (snap?.criticals?.length) {
-        const msg = snap.criticals.join('；');
+      if (snap?.status === 'CRITICAL') {
+        const msg = snap.criticals?.length ? snap.criticals.join('；') : (snap.mem_pressure?.reason || '应用内存占用吃紧');
         appendAlert('CRITICAL', msg);
-        maybeNotify(mem, 'critical', 'Keel 内存守护', '检测到高内存/句柄风险（未中断会话）', msg);
-      } else if (snap?.warnings?.length) {
+        maybeNotify(mem, 'critical', 'Keel 内存守护', '内存占用吃紧（未中断会话）', msg);
+      } else if (snap?.warnings?.length && snap.mem_pressure?.level !== 'normal') {
         const msg = snap.warnings.join('；');
         appendAlert('WARN', msg);
         maybeNotify(mem, 'warn', 'Keel 内存守护', '资源占用提醒', msg);
