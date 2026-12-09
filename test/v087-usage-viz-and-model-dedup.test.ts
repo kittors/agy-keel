@@ -29,12 +29,12 @@ test('buildAdaptiveDashboardViews switches heatmap layout and timeline granulari
   assert.equal(vToday.gridHeatmap.cells[10 * 6 + 1].requests, 1, '10:15 event should land in hour 10 slot 1 (10:10-10:20)');
   assert.ok(vToday.sparkline.every(sp => typeof sp.label === 'string' && sp.label.length > 0));
 
-  // 2. 本周 -> 周一起点 + 24 列 × 7 行（每格 1 小时）+ 7 日按日趋势
+  // 2. 本周（周三 12/9）-> 周一起点，趋势仅画周一至周三（3天，不把未来几天画成暴跌 0）+ 热力图 24 列 × 7 行
   const weekBounds = resolveTimeBounds('week', null, null, nowMs);
   assert.equal(new Date(rangeCutoffMs('week', nowMs)).getDay(), 1, 'week range must start on Monday');
   const vWeek = buildAdaptiveDashboardViews({ bounds: weekBounds, winStart: weekBounds.startMs, winEnd: nowMs, nowMs, events });
   assert.equal(vWeek.timelineMode, 'daily');
-  assert.equal(vWeek.timeline.length, 7);
+  assert.equal(vWeek.timeline.length, 3);
   assert.equal(vWeek.gridHeatmap.mode, 'week-hourly');
   assert.equal(vWeek.gridHeatmap.rows, 7);
   assert.equal(vWeek.gridHeatmap.cols, 24);
@@ -110,6 +110,9 @@ test('aux-panel ships interactive KPI sparklines, Plan B trend/heatmap switcher,
   assert.ok(html.includes('class="keel-spark-box"'));
   assert.ok(html.includes('renderUsageTrendInto'));
   assert.ok(html.includes('renderUsageHeatmapInto'));
+  assert.ok(html.includes('class="keel-ut-dots-ring"'), 'trend points must use non-scaling-stroke zero-length SVG paths to stay circular and subpixel-aligned');
+  assert.ok(html.includes('class="keel-axis-x is-pct"'), 'trend X-axis ticks must align by exact data percentage');
+  assert.ok(!html.includes('<circle cx="\' + p.x'), 'must not render circles inside preserveAspectRatio="none" SVG');
   for (const m of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
     assert.doesNotThrow(() => new Function(m[1]));
   }

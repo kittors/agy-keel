@@ -33,6 +33,10 @@ export function renderAuxAnalyticsCss(): string {
       }
       .keel-viz-stat { color: var(--sn-label2); font-weight: 500; }
       .keel-usage-trend-box { height: 132px; cursor: crosshair; }
+      .keel-axis-x.is-pct { display: block; position: relative; height: 14px; margin-right: 56px; padding-right: 0; }
+      .keel-axis-x.is-pct span { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; }
+      .keel-axis-x.is-pct span.is-first { left: 0; transform: none; }
+      .keel-axis-x.is-pct span.is-last { right: 0; left: auto; transform: none; }
 
       .keel-hm-legend { display: inline-flex; align-items: center; gap: 3px; font: 400 10.5px/1 var(--sn-sans); color: var(--sn-label3); }
       .keel-hm-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; background: var(--sn-hm-0); }

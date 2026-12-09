@@ -122,11 +122,20 @@ export function buildAdaptiveDashboardViews({
     timeline = buildHourlyBuckets(originMs, hours);
   } else if (range === 'week') {
     const mon = startOfMonday(todayStart);
-    originMs = mon.getTime();
-    bucketMs = 86400_000;
-    timelineMode = 'daily';
-    timelineSubtitle = '本周 · 按日';
-    timeline = buildDailyBuckets(mon, 7);
+    const elapsedDays = Math.max(1, Math.min(7, Math.round((todayStart.getTime() - mon.getTime()) / 86400_000) + 1));
+    if (elapsedDays === 1) {
+      timelineMode = 'hourly';
+      timelineSubtitle = '本周 · 按小时';
+      originMs = mon.getTime();
+      bucketMs = 3600_000;
+      timeline = buildHourlyBuckets(originMs, 24);
+    } else {
+      originMs = mon.getTime();
+      bucketMs = 86400_000;
+      timelineMode = 'daily';
+      timelineSubtitle = '本周 · 按日';
+      timeline = buildDailyBuckets(mon, elapsedDays);
+    }
   } else if (range === '7d') {
     const first = addDays(todayStart, -6);
     originMs = first.getTime();
