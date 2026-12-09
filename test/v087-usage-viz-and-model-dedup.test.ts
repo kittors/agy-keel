@@ -17,45 +17,49 @@ test('buildAdaptiveDashboardViews switches heatmap layout and timeline granulari
     { tsMs: new Date(2026, 8, 15, 11, 0, 0).getTime(), tokens: 90_000, inputTokens: 10_000, cacheReadTokens: 70_000, outputTokens: 10_000, costUsd: 0.3, isError: false }
   ];
 
-  // 1. 今日 -> 24 小时矩阵 + 按小时趋势 + 带标签 sparkline
+  // 1. 今日 -> 24 列 × 6 行（每格 10 分钟）+ 按小时趋势 + 带标签 sparkline
   const todayBounds = resolveTimeBounds('today', null, null, nowMs);
   const vToday = buildAdaptiveDashboardViews({ bounds: todayBounds, winStart: todayBounds.startMs, winEnd: nowMs, nowMs, events });
   assert.equal(vToday.timelineMode, 'hourly');
   assert.equal(vToday.timeline.length, 24);
-  assert.equal(vToday.gridHeatmap.mode, 'day-hours');
-  assert.equal(vToday.gridHeatmap.cells.length, 24);
-  assert.equal(vToday.gridHeatmap.cells[10].requests, 1);
+  assert.equal(vToday.gridHeatmap.mode, 'day-10m');
+  assert.equal(vToday.gridHeatmap.cols, 24);
+  assert.equal(vToday.gridHeatmap.rows, 6);
+  assert.equal(vToday.gridHeatmap.cells.length, 144);
+  assert.equal(vToday.gridHeatmap.cells[10 * 6 + 1].requests, 1, '10:15 event should land in hour 10 slot 1 (10:10-10:20)');
   assert.ok(vToday.sparkline.every(sp => typeof sp.label === 'string' && sp.label.length > 0));
 
-  // 2. 本周 -> 周一起点 + 7天×12双小时矩阵 + 7日按日趋势
+  // 2. 本周 -> 周一起点 + 24 列 × 7 行（每格 1 小时）+ 7 日按日趋势
   const weekBounds = resolveTimeBounds('week', null, null, nowMs);
   assert.equal(new Date(rangeCutoffMs('week', nowMs)).getDay(), 1, 'week range must start on Monday');
   const vWeek = buildAdaptiveDashboardViews({ bounds: weekBounds, winStart: weekBounds.startMs, winEnd: nowMs, nowMs, events });
   assert.equal(vWeek.timelineMode, 'daily');
   assert.equal(vWeek.timeline.length, 7);
-  assert.equal(vWeek.gridHeatmap.mode, 'week-hours');
+  assert.equal(vWeek.gridHeatmap.mode, 'week-hourly');
   assert.equal(vWeek.gridHeatmap.rows, 7);
-  assert.equal(vWeek.gridHeatmap.cols, 12);
-  assert.equal(vWeek.gridHeatmap.cells.length, 84);
+  assert.equal(vWeek.gridHeatmap.cols, 24);
+  assert.equal(vWeek.gridHeatmap.cells.length, 168);
 
-  // 3. 本月 -> 自然月日历（12月完整 1..31，不裁掉月初 12/1）+ 12/1..12/9 9日趋势
+  // 3. 本月 -> 31 列 × 8 行（每日 8 个 3 小时段，不裁掉月初 12/1）+ 12/1..12/9 9日趋势
   const monthBounds = resolveTimeBounds('month', null, null, nowMs);
   const vMonth = buildAdaptiveDashboardViews({ bounds: monthBounds, winStart: monthBounds.startMs, winEnd: nowMs, nowMs, events });
   assert.equal(vMonth.timelineMode, 'daily');
   assert.equal(vMonth.timeline.length, 9);
-  assert.equal(vMonth.gridHeatmap.mode, 'month-calendar');
-  assert.equal(vMonth.gridHeatmap.cols, 7);
-  const dec1Cell = vMonth.gridHeatmap.cells.find(c => !c.isPad && c.dayNum === '12/1');
-  const dec9Cell = vMonth.gridHeatmap.cells.find(c => c.isToday);
-  assert.ok(dec1Cell && dec1Cell.requests === 1, 'month calendar must preserve Dec 1 data without horizontal clipping');
-  assert.ok(dec9Cell && dec9Cell.requests === 1, 'month calendar must mark today');
+  assert.equal(vMonth.gridHeatmap.mode, 'month-3h');
+  assert.equal(vMonth.gridHeatmap.cols, 31);
+  assert.equal(vMonth.gridHeatmap.rows, 8);
+  assert.equal(vMonth.gridHeatmap.cells.length, 248);
+  assert.equal(vMonth.gridHeatmap.cells[0 * 8 + 3].requests, 1, 'Dec 1 09:00 event must land in day 0 slot 3 (09:00-12:00)');
+  assert.equal(vMonth.gridHeatmap.cells[8 * 8 + 3].requests, 1, 'Dec 9 10:15 event must land in day 8 slot 3');
 
-  // 4. 全部（>45 天）-> 多周自然日矩阵 + 按周趋势
+  // 4. 全部 -> 恒定经典 53 列 × 7 行年度贡献图，不因数据少缩成 12 列大砖块
   const allBounds = resolveTimeBounds('all', null, null, nowMs);
   const vAll = buildAdaptiveDashboardViews({ bounds: allBounds, winStart: events[3].tsMs, winEnd: nowMs, nowMs, events });
   assert.equal(vAll.timelineMode, 'weekly');
-  assert.equal(vAll.gridHeatmap.mode, 'multi-week');
-  assert.ok(vAll.gridHeatmap.cols >= 12);
+  assert.equal(vAll.gridHeatmap.mode, 'year-daily');
+  assert.equal(vAll.gridHeatmap.cols, 53);
+  assert.equal(vAll.gridHeatmap.rows, 7);
+  assert.equal(vAll.gridHeatmap.cells.length, 371);
 });
 
 test('queryRequests deduplicates model dropdown by canonical name and filters across all raw tiers and CLI prefixes', () => {

@@ -41,60 +41,62 @@ export function renderAuxAnalyticsCss(): string {
       .keel-hm-legend i[data-lv="3"] { background: var(--sn-hm-3); }
       .keel-hm-legend i[data-lv="4"] { background: var(--sn-hm-4); }
 
-      /* 日视图（24 小时 2×12） */
-      .keel-hm-day { display: flex; flex-direction: column; gap: 6px; }
-      .keel-hm-day-row { display: grid; grid-template-columns: 34px minmax(0, 1fr); align-items: center; gap: 8px; }
-      .keel-hm-rlbl { font: 400 10.5px/14px var(--sn-sans); font-variant-numeric: tabular-nums; color: var(--sn-label3); white-space: nowrap; }
-      .keel-hm-day-cells { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 4px; }
-      .keel-hm-sq.is-hour {
-        aspect-ratio: auto; height: 28px; border-radius: 5px;
-        display: grid; place-items: center;
-        font: 500 10px/1 var(--sn-sans); font-variant-numeric: tabular-nums; color: var(--sn-label3);
+      /* 统一精致小方格点阵热力图（4 周期统一视觉、恒定高度 ~105~120px，杜绝宽屏巨型方格） */
+      .keel-hm-shell {
+        --hm-row-h: 13px;
+        --hm-gap: 3px;
+        --hm-y-w: 24px;
+        display: grid;
+        grid-template-columns: var(--hm-y-w) minmax(0, 1fr);
+        column-gap: 7px;
+        align-items: start;
       }
-
-      /* 周视图（7 天 × 12 双小时段） */
-      .keel-hm-wk { display: flex; flex-direction: column; gap: 4px; }
-      .keel-hm-wk-row { display: grid; grid-template-columns: 48px minmax(0, 1fr); align-items: center; gap: 8px; }
-      .keel-hm-rlbl.is-wk { text-align: right; }
-      .keel-hm-wk-cells { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 3px; }
-      .keel-hm-sq.is-slot { aspect-ratio: auto; height: 16px; border-radius: 3px; }
-      .keel-hm-axis.is-wk { padding-left: 56px; margin-top: 2px; }
-
-      /* 月视图（自然日历 7 列 × 5~6 行） */
-      .keel-hm-cal-wk {
-        display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px;
-        text-align: center; font: 500 10.5px/14px var(--sn-sans); color: var(--sn-label3);
+      .keel-hm-shell[data-hm-mode="day-10m"] { --hm-row-h: 15px; --hm-gap: 3px; --hm-y-w: 24px; }
+      .keel-hm-shell[data-hm-mode="week-hourly"] { --hm-row-h: 14px; --hm-gap: 3px; --hm-y-w: 44px; }
+      .keel-hm-shell[data-hm-mode="month-3h"] { --hm-row-h: 12px; --hm-gap: 2.5px; --hm-y-w: 24px; }
+      .keel-hm-shell[data-hm-mode="year-daily"] { --hm-row-h: 12px; --hm-gap: 3px; --hm-y-w: 16px; }
+      @media (max-width: 520px) {
+        .keel-hm-shell[data-hm-mode="month-3h"] { --hm-gap: 2px; }
+        .keel-hm-shell[data-hm-mode="week-hourly"] { --hm-gap: 2px; --hm-y-w: 40px; }
+        .keel-hm-shell[data-hm-mode="day-10m"] { --hm-gap: 2px; }
       }
-      .keel-hm-cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; }
-      .keel-hm-cal-pad { height: 28px; pointer-events: none; }
-      .keel-hm-sq.is-cal {
-        aspect-ratio: auto; height: 28px; border-radius: 6px;
-        display: grid; place-items: center;
-        font: 500 10.5px/1 var(--sn-sans); font-variant-numeric: tabular-nums; color: var(--sn-label2);
+      .keel-hm-y {
+        display: grid;
+        grid-template-rows: repeat(var(--hm-rows, 7), var(--hm-row-h));
+        gap: var(--hm-gap);
+        font: 400 10px/1 var(--sn-sans);
+        font-variant-numeric: tabular-nums;
+        color: var(--sn-label3);
+        text-align: right;
       }
-
-      /* 多周视图（> 45 天 / 全部） */
-      .keel-hm-wrap { position: relative; overflow-x: auto; scrollbar-width: none; }
+      .keel-hm-y span { display: flex; align-items: center; justify-content: flex-end; white-space: nowrap; }
+      .keel-hm-wrap { position: relative; overflow-x: auto; scrollbar-width: none; min-width: 0; }
       .keel-hm-wrap::-webkit-scrollbar { display: none; }
-      .keel-hm-stage { display: flex; flex-direction: column; gap: 7px; width: 100%; }
-      .keel-hm-grid { display: grid; grid-template-rows: repeat(7, minmax(0, 1fr)); grid-auto-flow: column; grid-auto-columns: minmax(9px, 1fr); gap: 3px; width: 100%; }
-      .keel-hm-sq { aspect-ratio: 1 / 1; width: 100%; border-radius: 2.5px; background: var(--sn-hm-0); transition: background-color 220ms var(--sn-ease-out), transform 120ms var(--sn-ease-out), box-shadow 140ms var(--sn-ease-out); cursor: pointer; }
-      .keel-hm-sq.is-hour, .keel-hm-sq.is-cal { color: #5a6372; }
-      .keel-hm-sq[data-lv="1"] { background: var(--sn-hm-1); color: #24344d; }
-      .keel-hm-sq[data-lv="2"] { background: var(--sn-hm-2); color: #16263b; }
-      .keel-hm-sq[data-lv="3"] { background: var(--sn-hm-3); color: #fff; }
-      .keel-hm-sq[data-lv="4"] { background: var(--sn-hm-4); color: #fff; }
-      [data-theme="dark"] .keel-hm-sq.is-hour, [data-theme="dark"] .keel-hm-sq.is-cal { color: #8b94a5; }
-      [data-theme="dark"] .keel-hm-sq[data-lv="1"] { color: #cdd7e6; }
-      [data-theme="dark"] .keel-hm-sq[data-lv="2"] { color: #ecf2fb; }
-      [data-theme="dark"] .keel-hm-sq[data-lv="3"] { color: #fff; }
-      [data-theme="dark"] .keel-hm-sq[data-lv="4"] { color: #0b1424; font-weight: 600; }
-      .keel-hm-sq.is-future { opacity: .48; }
-      .keel-hm-sq.is-today { box-shadow: inset 0 0 0 1.5px var(--sn-accent); }
-      @media (hover: hover) {
-        .keel-hm-sq:hover { transform: scale(1.16); z-index: 2; }
-        .keel-hm-sq.is-cal:hover, .keel-hm-sq.is-hour:hover { transform: scale(1.06); }
+      .keel-hm-stage { display: flex; flex-direction: column; gap: 6px; width: 100%; }
+      .keel-hm-shell[data-hm-mode="year-daily"] .keel-hm-stage { min-width: 620px; }
+      .keel-hm-grid {
+        display: grid;
+        grid-template-columns: repeat(var(--hm-cols, 24), minmax(0, 1fr));
+        grid-template-rows: repeat(var(--hm-rows, 7), var(--hm-row-h));
+        gap: var(--hm-gap);
+        width: 100%;
       }
+      .keel-hm-grid.is-flow-col { grid-auto-flow: column; }
+      .keel-hm-grid.is-flow-row { grid-auto-flow: row; }
+      .keel-hm-sq {
+        width: 100%; height: 100%;
+        border-radius: 2.5px;
+        background: var(--sn-hm-0);
+        transition: background-color 200ms var(--sn-ease-out), transform 120ms var(--sn-ease-out);
+        cursor: pointer;
+      }
+      .keel-hm-sq[data-lv="1"] { background: var(--sn-hm-1); }
+      .keel-hm-sq[data-lv="2"] { background: var(--sn-hm-2); }
+      .keel-hm-sq[data-lv="3"] { background: var(--sn-hm-3); }
+      .keel-hm-sq[data-lv="4"] { background: var(--sn-hm-4); }
+      .keel-hm-sq.is-future { opacity: .45; }
+      .keel-hm-sq.is-today { box-shadow: inset 0 0 0 1.25px var(--sn-accent); }
+      @media (hover: hover) { .keel-hm-sq:hover { transform: scale(1.18); z-index: 2; } }
       .keel-hm-axis { display: flex; align-items: center; justify-content: space-between; font: 400 10.5px/14px var(--sn-sans); font-variant-numeric: tabular-nums; color: var(--sn-label3); }
 
       .keel-hl-meta { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; }

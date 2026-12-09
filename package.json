@@ -1,6 +1,6 @@
 {
   "name": "agy-keel",
-  "version": "0.8.7",
+  "version": "0.8.8",
   "private": true,
   "type": "module",
   "description": "Featherweight microkernel plugin for Antigravity 2.0 combining memory leak protection, live session spotlight, incremental SQLite telemetry, and native workspace enhancements.",
