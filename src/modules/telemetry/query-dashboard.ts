@@ -1,12 +1,12 @@
 import { normalizeEmail } from './accounts.ts';
 import { computeConcurrencyMetrics } from './concurrency.ts';
+import { buildAdaptiveDashboardViews, type DashboardEventPoint } from './dashboard-views.ts';
 import { aggregateCanonicalModelRows, canonicalModelDisplayName, classifyHealthCellState } from './pricing.ts';
 import type { SqlParam, TimeBounds } from './sqlite.ts';
 import {
   buildAccountFilterSql,
   buildTimeFilterSql,
   fmtBucketRange,
-  fmtShortAxis,
   fmtSlashDate,
   resolveTimeBounds
 } from './sqlite.ts';
@@ -216,29 +216,16 @@ export function getDashboard(
   if (bounds.hasUpperBound) {
     winStart = bounds.startMs;
     winEnd = Math.max(bounds.startMs + 3600_000, bounds.endMs);
-  } else if (bounds.range === '24h') {
-    winStart = bounds.startMs;
-    winEnd = nowMs;
+  } else if (bounds.range === 'all') {
+    winStart = minDataTs > 0 ? minDataTs : nowMs - 7 * 86400_000;
+    winEnd = Math.max(winStart + 3600_000, nowMs, maxDataTs);
   } else {
-    const cutoff = bounds.startMs;
-    winStart = minDataTs > 0
-      ? (cutoff > 0 ? Math.max(cutoff, minDataTs) : minDataTs)
-      : (cutoff > 0 ? cutoff : nowMs - 7 * 86400_000);
+    winStart = bounds.startMs > 0 ? bounds.startMs : (minDataTs > 0 ? minDataTs : nowMs - 7 * 86400_000);
     winEnd = Math.max(winStart + 3600_000, nowMs, maxDataTs);
   }
   const winSpan = Math.max(3600_000, winEnd - winStart);
 
-  const SPARK_N = 28;
-  const GRID_N = 53 * 7;
   const HEALTH_N = 32;
-
-  const sparkline = Array.from({ length: SPARK_N }, () => ({ requests: 0, tokens: 0, costUsd: 0 }));
-  const gridCells = Array.from({ length: GRID_N }, (_, i) => {
-    const sMs = winStart + (i / GRID_N) * winSpan;
-    const eMs = winStart + ((i + 1) / GRID_N) * winSpan;
-    return { startMs: Math.round(sMs), endMs: Math.round(eMs), label: fmtBucketRange(sMs, eMs), tokens: 0, requests: 0, costUsd: 0 };
-  });
-
   const topModels = byModel.slice(0, 6).map(m => m.model);
   const healthMap = new Map(topModels.map(m => [
     m,
@@ -254,47 +241,35 @@ export function getDashboard(
     }
   ]));
 
+  const events: DashboardEventPoint[] = [];
   const scanStmt = store.prepare(`
-    SELECT ts_ms, model, (input_tokens + cache_read_tokens + output_tokens) AS tok, cost_usd, error_msg, cache_drop
+    SELECT ts_ms, model, input_tokens, cache_read_tokens, output_tokens, cost_usd, error_msg, cache_drop
     FROM requests
     WHERE is_duplicate = 0 AND ${tf.sql}${acctFilter.sql}
   `);
   for (const r of scanStmt.iterate(...tf.params, ...acctFilter.params)) {
     const ts = Number(r.ts_ms) || winEnd;
-    const frac = Math.max(0, Math.min(0.999999, (ts - winStart) / winSpan));
-    const tok = Number(r.tok) || 0;
+    const inTok = Number(r.input_tokens) || 0;
+    const cacheTok = Number(r.cache_read_tokens) || 0;
+    const outTok = Number(r.output_tokens) || 0;
+    const tok = inTok + cacheTok + outTok;
     const cost = Number(r.cost_usd) || 0;
+    const isErr = Boolean(r.error_msg);
+    events.push({ tsMs: ts, tokens: tok, inputTokens: inTok, cacheReadTokens: cacheTok, outputTokens: outTok, costUsd: cost, isError: isErr });
 
-    const si = Math.floor(frac * SPARK_N);
-    sparkline[si].requests += 1;
-    sparkline[si].tokens += tok;
-    sparkline[si].costUsd += cost;
-
-    const gi = Math.floor(frac * GRID_N);
-    gridCells[gi].requests += 1;
-    gridCells[gi].tokens += tok;
-    gridCells[gi].costUsd += cost;
-
+    const frac = Math.max(0, Math.min(0.999999, (ts - winStart) / winSpan));
     const hm = healthMap.get(canonicalModelDisplayName(String(r.model || '')));
     if (hm) {
       const hi = Math.floor(frac * HEALTH_N);
       hm.requests += 1;
-      if (!r.error_msg) hm.success += 1;
+      if (!isErr) hm.success += 1;
       hm.cells[hi].requests += 1;
-      if (r.error_msg) hm.cells[hi].errors += 1;
+      if (isErr) hm.cells[hi].errors += 1;
       if (r.cache_drop) hm.cells[hi].drops += 1;
     }
   }
 
-  const rawAxis = [0, 0.25, 0.5, 0.75, 1].map(f => winStart + f * winSpan);
-  let axisLabels = rawAxis.map(ts => fmtShortAxis(ts, winSpan));
-  if (new Set(axisLabels).size < axisLabels.length) {
-    axisLabels = rawAxis.map(ts => {
-      const d = new Date(ts);
-      const pad = (n: number): string => String(n).padStart(2, '0');
-      return `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:00`;
-    });
-  }
+  const views = buildAdaptiveDashboardViews({ bounds, winStart, winEnd, nowMs, events });
   const modelHealth = topModels.map(m => {
     const item = healthMap.get(m)!;
     return {
@@ -315,18 +290,6 @@ export function getDashboard(
   const totalTokens = totalIn + Number(totals.outputTokens);
   const reqCount = Number(totals.requests) || 0;
   const totalCost = Number(Number(totals.costUsd).toFixed(4));
-
-  const timeline = sparkline.map((b, i) => {
-    const tMs = winStart + ((i + 0.5) / SPARK_N) * winSpan;
-    return {
-      key: fmtBucketRange(winStart + (i / SPARK_N) * winSpan, winStart + ((i + 1) / SPARK_N) * winSpan),
-      label: fmtShortAxis(tMs, winSpan),
-      tsMs: Math.round(tMs),
-      requests: b.requests,
-      totalTokens: b.tokens,
-      costUsd: Number(b.costUsd.toFixed(4))
-    };
-  });
 
   const activeAcct = ctx.refreshAccountDirIfNeeded(nowMs).timeline.slice(-1)[0]?.email || '';
   const scopedLiveRunning = account === 'all' || !activeAcct || normalizeEmail(account) === activeAcct
@@ -365,13 +328,14 @@ export function getDashboard(
       ttftP90Ms,
       cacheDrops: Number(totals.cacheDrops) || 0
     },
-    sparkline: sparkline.map(s => ({ requests: s.requests, tokens: s.tokens, costUsd: Number(s.costUsd.toFixed(4)) })),
-    gridHeatmap: { cols: 53, rows: 7, axisLabels, cells: gridCells },
+    sparkline: views.sparkline,
+    gridHeatmap: views.gridHeatmap,
     modelHealth,
     byModel,
     bySource,
-    timelineMode: winSpan <= 72 * 3600_000 ? 'hourly' : 'daily',
-    timeline,
+    timelineMode: views.timelineMode,
+    timelineSubtitle: views.timelineSubtitle,
+    timeline: views.timeline,
     heatmap
   };
 }

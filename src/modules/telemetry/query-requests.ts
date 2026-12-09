@@ -51,9 +51,14 @@ export function queryRequests(
     where.push(acctFilter.sql.replace(/^\s*AND\s+/i, ''));
     params.push(...acctFilter.params);
   }
-  const allDistinctModels = store.prepare('SELECT DISTINCT model FROM requests ORDER BY model ASC').all().map(r => String(r.model || ''));
+  const allDistinctModels = store
+    .prepare('SELECT DISTINCT model FROM requests WHERE is_duplicate = 0 ORDER BY model ASC')
+    .all()
+    .map(r => String(r.model || ''))
+    .filter(Boolean);
   if (model) {
-    const matched = allDistinctModels.filter(m => m === model || canonicalModelDisplayName(m) === model);
+    const targetCanon = canonicalModelDisplayName(model);
+    const matched = allDistinctModels.filter(m => m === model || canonicalModelDisplayName(m) === model || canonicalModelDisplayName(m) === targetCanon);
     if (matched.length > 1) {
       where.push(`model IN (${matched.map(() => '?').join(', ')})`);
       params.push(...matched);
@@ -88,6 +93,11 @@ export function queryRequests(
     LIMIT ? OFFSET ?
   `).all(...params, safeSize, (safePage - 1) * safeSize);
 
-  const models = allDistinctModels;
+  const canonSet = new Set<string>();
+  for (const m of allDistinctModels) {
+    const canon = canonicalModelDisplayName(m);
+    if (canon && canon !== 'Unknown Model') canonSet.add(canon);
+  }
+  const models = [...canonSet].sort((a, b) => a.localeCompare(b));
   return { total, page: safePage, pageSize: safeSize, items, models };
 }

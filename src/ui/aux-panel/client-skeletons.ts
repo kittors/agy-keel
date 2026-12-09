@@ -32,7 +32,7 @@ export function renderAuxClientSkeletonsScript(): string {
     '    return \'<div class="keel-tab-stage sn-sk-in" data-skel="usage" aria-hidden="true">\'',
     '      + \'<div class="keel-filter-row">\' + skBar("92px", "28px", "sn-sk-pill") + skBar("110px", "28px", "sn-sk-pill") + skBar("132px", "14px") + "</div>"',
     '      + \'<div class="keel-kpi-3">\' + kpiCard("88px", "78%", "62%") + kpiCard("76px", "82%", "70%") + kpiCard("104px", "66%", "74%") + "</div>"',
-    '      + \'<div class="mg-card keel-hm-card"><div class="keel-card-hd">\' + skBar("72px", "14px") + skBar("138px", "26px", "sn-sk-pill") + \'</div><div class="keel-sk-hm">\' + hmRows + \'</div><div class="keel-hm-axis">\' + skBar("54px", "10px") + skBar("54px", "10px") + skBar("54px", "10px") + skBar("54px", "10px") + "</div></div>"',
+    '      + \'<div class="mg-card keel-viz-card"><div class="keel-card-hd">\' + skBar("116px", "26px", "sn-sk-pill") + skBar("138px", "26px", "sn-sk-pill") + \'</div>\' + skBar("100%", "132px") + \'<div class="keel-hm-axis">\' + skBar("42px", "10px") + skBar("42px", "10px") + skBar("42px", "10px") + skBar("42px", "10px") + "</div></div>"',
     '      + \'<div class="mg-card"><div class="keel-card-hd">\' + skBar("96px", "14px") + skBar("148px", "13px") + \'</div><div class="keel-hl-list">\' + hlRow("84px") + hlRow("102px") + hlRow("72px") + "</div></div>"',
     '      + \'<div class="keel-dist-grid">\' + distCard("68px") + distCard("62px") + "</div></div>";',
     '  }',

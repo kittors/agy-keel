@@ -277,6 +277,7 @@ export function renderAuxClientBootstrapScript(): string {
     '  }',
     '  window.addEventListener("resize", function () {',
     '    syncSegThumb(el("nav-seg"), true);',
+    '    syncTrackThumb(el("usage-viz-seg"), ".sn-thumb", "button[aria-selected=\\"true\\"]", "vizM", true);',
     '    syncTrackThumb(el("hm-metric-seg"), ".sn-thumb", "button[aria-selected=\\"true\\"]", "hmM", true);',
     '    syncTrackThumb(el("req-status-seg"), ".sn-thumb", "button[aria-selected=\\"true\\"]", "reqSt", true);',
     '    syncTrackThumb(el("keel-pg-nav"), ".keel-pg-thumb", ".keel-pg-num.is-cur", "pg", true);',

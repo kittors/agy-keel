@@ -4,7 +4,7 @@ const DARK_VARS = `
     --sn-raised: var(--card, #1a1d24);
     --sn-sunken: #20242d;
     --sn-overlay: rgba(28, 32, 40, .94);
-    --sn-glass-head: rgba(20, 22, 26, .74);
+    --sn-glass-head: rgba(20, 22, 26, .86);
     --sn-label: var(--foreground, #f2f4f8);
     --sn-label2: var(--secondary-foreground, #c7cdd8);
     --sn-label3: var(--muted-foreground, #969fb0);
@@ -50,8 +50,8 @@ const DARK_VARS = `
     --sn-viz-5: #e29d4b;
     --sn-hm-0: rgba(255, 255, 255, .055);
     --sn-hm-1: rgba(88, 155, 230, .24);
-    --sn-hm-2: rgba(88, 155, 230, .46);
-    --sn-hm-3: rgba(88, 155, 230, .72);
+    --sn-hm-2: rgba(88, 155, 230, .44);
+    --sn-hm-3: rgba(88, 155, 230, .64);
     --sn-hm-4: #589be6;
     --sn-hl-0: rgba(255, 255, 255, .06);
     --sn-hl-ok: #4ea86d;
@@ -177,9 +177,9 @@ export function renderFoundationTokensCss(): string {
     --sn-viz-5: #c98236;
     --sn-hm-0: #f1f3f7;
     --sn-hm-1: #d9e7fa;
-    --sn-hm-2: #a5c6f2;
-    --sn-hm-3: #6a9ee4;
-    --sn-hm-4: #2f75c3;
+    --sn-hm-2: #9ec2f0;
+    --sn-hm-3: #3f77c5;
+    --sn-hm-4: #23579e;
     --sn-hl-0: #eef0f4;
     --sn-hl-ok: #5aa86e;
     --sn-hl-drop: #dfae52;

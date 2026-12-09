@@ -220,6 +220,13 @@ export function rangeCutoffMs(range: string, nowMs = Date.now()): number {
     d.setHours(0, 0, 0, 0);
     return d.getTime();
   }
+  if (range === 'week') {
+    const d = new Date(nowMs);
+    const diff = (d.getDay() + 6) % 7;
+    d.setDate(d.getDate() - diff);
+    d.setHours(0, 0, 0, 0);
+    return d.getTime();
+  }
   if (range === 'month') {
     const d = new Date(nowMs);
     d.setDate(1);

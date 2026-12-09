@@ -328,9 +328,14 @@ export function renderAuxProcessesCss(): string {
         .keel-hl-rail { grid-column: 1 / -1; grid-row: 2; gap: 2px; }
         .keel-hl-sq { border-radius: 2px; }
         .keel-col-wide { display: none; }
-        .keel-col-time { width: 70px; }
-        .keel-only-narrow { display: block; }
-        .keel-req-main { max-width: 112px; }
+        .keel-tbl-board .sn-tbl { table-layout: fixed; width: 100%; }
+        .keel-tbl-board .sn-tbl th, .keel-tbl-board .sn-tbl td { padding-left: 5px; padding-right: 5px; }
+        .keel-col-chev { width: 22px; padding-left: 6px !important; padding-right: 2px !important; }
+        .keel-col-time { width: 62px; }
+        .keel-col-tok { width: 70px; }
+        .keel-col-cost { width: 88px; padding-right: 8px !important; }
+        .keel-only-narrow { display: block; font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .keel-req-main { max-width: 100%; }
         .keel-tier-chip { display: none; }
         .keel-size-dd { display: none; }
         .keel-tbl-foot { padding: 6px 10px; gap: 6px; }

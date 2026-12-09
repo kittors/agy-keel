@@ -17,6 +17,7 @@ import { renderAuxClientProcessesScript } from './client-processes.ts';
 import { renderAuxClientQuotaScript } from './client-quota.ts';
 import { renderAuxClientRequestsScript } from './client-requests.ts';
 import { renderAuxClientSkeletonsScript } from './client-skeletons.ts';
+import { renderAuxClientUsageChartsScript } from './client-usage-charts.ts';
 import { renderAuxClientUsageScript } from './client-usage.ts';
 import { renderAuxClientUtilsScript } from './client-utils.ts';
 import { renderAuxPanelTemplate } from './html-template.ts';
@@ -102,6 +103,7 @@ export function renderAuxPanelHtml({
     renderAuxClientMonitorScript(),
     renderAuxClientProcessesCardsScript(),
     renderAuxClientProcessesScript(),
+    renderAuxClientUsageChartsScript(),
     renderAuxClientUsageScript(),
     renderAuxClientQuotaScript(),
     renderAuxClientRequestsScript(),
