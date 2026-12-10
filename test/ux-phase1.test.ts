@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -77,5 +77,22 @@ test('Phase 1 remote slices compile cleanly, config normalizes new fields, and s
   assert.ok(scripts.length >= 1);
   for (const s of scripts) {
     assert.doesNotThrow(() => new Function(s), 'Settings inline script syntax error');
+  }
+});
+
+test('UX slice constrains external README badge images and Keel READMEs avoid stretched badge cards', () => {
+  const uxSlice = buildRemoteClientSlice('ux');
+  assert.ok(uxSlice && uxSlice.bytes < 32 * 1024);
+  assert.match(uxSlice.code, /shields\.io/);
+  assert.match(uxSlice.code, /\/badge\.svg/);
+  assert.match(uxSlice.code, /height:\s*20px\s*!important/);
+  assert.match(uxSlice.code, /width:\s*auto\s*!important/);
+
+  for (const rel of ['README.md', 'README_ZH.md']) {
+    const md = readFileSync(join(process.cwd(), rel), 'utf8');
+    assert.doesNotMatch(md, /<img[^>]+(?:shields\.io|\/badge\.svg)/i, `${rel} should not embed stretched remote badge imgs`);
+    assert.match(md, /actions\/workflows\/ci\.yml/);
+    assert.match(md, /\/releases/);
+    assert.match(md, /\.\/LICENSE/);
   }
 });

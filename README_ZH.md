@@ -13,13 +13,13 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kittors/agy-keel/actions/workflows/ci.yml"><img src="https://github.com/kittors/agy-keel/actions/workflows/ci.yml/badge.svg" alt="CI 状态" /></a>
-  <a href="https://github.com/kittors/agy-keel/releases"><img src="https://img.shields.io/github/v/release/kittors/agy-keel?display_name=tag&color=2f75c3" alt="最新版本" /></a>
-  <img src="https://img.shields.io/badge/纯%20TypeScript-100%25-2f75c3.svg" alt="100% 纯 TypeScript" />
-  <img src="https://img.shields.io/badge/零运行时依赖-0-2f75c3.svg" alt="零运行时依赖" />
-  <img src="https://img.shields.io/badge/node-%3E%3D22.18-2f75c3.svg" alt="Node.js >= 22.18" />
-  <img src="https://img.shields.io/badge/注入微壳-%3C25KB-047857.svg" alt="核心微壳小于 25KB" />
-  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-3f3f46.svg" alt="MIT 开源协议" /></a>
+  <a href="https://github.com/kittors/agy-keel/actions/workflows/ci.yml">CI 状态</a> ·
+  <a href="https://github.com/kittors/agy-keel/releases">最新版本</a> ·
+  <code>100% 纯 TypeScript</code> ·
+  <code>零运行时依赖</code> ·
+  <code>Node &gt;= 22.18</code> ·
+  <code>注入微壳 &lt; 25KB</code> ·
+  <a href="./LICENSE">MIT 开源协议</a>
 </p>
 
 ---

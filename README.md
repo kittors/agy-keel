@@ -13,13 +13,13 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kittors/agy-keel/actions/workflows/ci.yml"><img src="https://github.com/kittors/agy-keel/actions/workflows/ci.yml/badge.svg" alt="CI Status" /></a>
-  <a href="https://github.com/kittors/agy-keel/releases"><img src="https://img.shields.io/github/v/release/kittors/agy-keel?display_name=tag&color=2f75c3" alt="Latest Release" /></a>
-  <img src="https://img.shields.io/badge/TypeScript-100%25%20Pure-2f75c3.svg" alt="100% Pure TypeScript" />
-  <img src="https://img.shields.io/badge/runtime%20deps-0-2f75c3.svg" alt="Zero Runtime Dependencies" />
-  <img src="https://img.shields.io/badge/node-%3E%3D22.18-2f75c3.svg" alt="Node.js >= 22.18" />
-  <img src="https://img.shields.io/badge/client%20shell-%3C25KB-047857.svg" alt="Client Shell Under 25KB" />
-  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-3f3f46.svg" alt="MIT License" /></a>
+  <a href="https://github.com/kittors/agy-keel/actions/workflows/ci.yml">CI Passing</a> ·
+  <a href="https://github.com/kittors/agy-keel/releases">Latest Release</a> ·
+  <code>100% Pure TypeScript</code> ·
+  <code>0 Runtime Deps</code> ·
+  <code>Node &gt;= 22.18</code> ·
+  <code>Client Shell &lt; 25KB</code> ·
+  <a href="./LICENSE">MIT License</a>
 </p>
 
 ---

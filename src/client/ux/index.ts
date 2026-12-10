@@ -68,6 +68,9 @@ if (api) {
       #${PROJ_MORE_ID}:hover { background:var(--secondary,rgba(128,128,128,.1)); color:var(--foreground,#0f172a); }
       .keel-msg-act { opacity:0; margin-left:8px; border:0; background:transparent; color:var(--muted-foreground,#64748b); font-size:11px; cursor:pointer; transition:opacity 120ms ease-out; }
       [data-role="user"]:hover .keel-msg-act, [class*="user-message"]:hover .keel-msg-act { opacity:.9; }
+      img:is([src*="shields.io"],[src*="/badge.svg"],[src*="/badges/"],[src*="badgen.net"]) { display:inline-block !important; width:auto !important; max-width:100% !important; height:20px !important; max-height:22px !important; min-height:0 !important; margin:2px 3px !important; padding:0 !important; border:0 !important; border-radius:4px !important; box-shadow:none !important; background:transparent !important; object-fit:contain !important; vertical-align:middle !important; }
+      :is(figure,a,span):has(> img:is([src*="shields.io"],[src*="/badge.svg"],[src*="/badges/"],[src*="badgen.net"])), figure:has(img:is([src*="shields.io"],[src*="/badge.svg"],[src*="/badges/"],[src*="badgen.net"])), div:not(:has(h1,h2,h3,p,ul,ol,table,pre,section,article,nav)):has(> img:is([src*="shields.io"],[src*="/badge.svg"],[src*="/badges/"],[src*="badgen.net"])) { display:inline-flex !important; align-items:center !important; gap:4px !important; width:auto !important; max-width:none !important; margin:2px 3px !important; padding:0 !important; border:0 !important; background:transparent !important; box-shadow:none !important; vertical-align:middle !important; }
+      figure:has(img:is([src*="shields.io"],[src*="/badge.svg"],[src*="/badges/"],[src*="badgen.net"])) figcaption { display:none !important; }
     `);
     return rules.join('\n');
   };
