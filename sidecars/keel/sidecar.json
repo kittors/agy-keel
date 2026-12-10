@@ -8,7 +8,7 @@
     "main.ts"
   ],
   "env": {
-    "AGY_KEEL_VERSION": "0.8.10",
+    "AGY_KEEL_VERSION": "0.8.11",
     "NODE_USE_ENV_PROXY": "0"
   },
   "restart_policy": "always",

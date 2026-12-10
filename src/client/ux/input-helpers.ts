@@ -226,7 +226,7 @@ if (api) {
     for (const ln of (dt.getData('text/uri-list') || '').split(/\r?\n/)) {
       const s = ln.trim();
       if (!s || s.startsWith('#') || !/^file:\/\//i.test(s)) continue;
-      try { out.push(decodeURIComponent(s.replace(/^file:\/\//i, ''))); } catch { out.push(s.replace(/^file:\/\//i, '')); }
+      try { out.push(decodeURIComponent(s.replace(/^file:\/\//i, '')).replace(/^\/([A-Za-z]:\/)/, '$1')); } catch { out.push(s.replace(/^file:\/\//i, '').replace(/^\/([A-Za-z]:\/)/, '$1')); }
     }
     return out;
   };
@@ -244,11 +244,11 @@ if (api) {
   const resolveOrPersistFile = async (f: File): Promise<{ path: string; bytes: number; name: string } | null> => {
     const nativePath = resolveNativeFilePath(f);
     if (nativePath && !isEphemeralSandboxPath(nativePath)) {
-      return { path: nativePath, bytes: f.size || 0, name: f.name || nativePath.split('/').pop() || 'file' };
+      return { path: nativePath, bytes: f.size || 0, name: f.name || nativePath.split(/[\\/]/).pop() || 'file' };
     }
     if ((f.size || 0) > MAX_PASTE_FILE_BYTES) {
-      if (nativePath) return { path: nativePath, bytes: f.size || 0, name: f.name || nativePath.split('/').pop() || 'file' };
-      showHint(`${f.name || '文件'} 超过 64 MB，请在访达中复制或直接拖入文件`);
+      if (nativePath) return { path: nativePath, bytes: f.size || 0, name: f.name || nativePath.split(/[\\/]/).pop() || 'file' };
+      showHint(`${f.name || '文件'} 超过 64 MB，请在文件管理器中复制或直接拖入文件`);
       return null;
     }
     const saved = await api.apiFetch<{ ok?: boolean; path?: string; name?: string; bytes?: number }>(
@@ -256,7 +256,7 @@ if (api) {
       { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: f }
     );
     if (saved?.ok && saved.path) return { path: saved.path, bytes: saved.bytes || f.size || 0, name: saved.name || f.name || 'file' };
-    if (nativePath) return { path: nativePath, bytes: f.size || 0, name: f.name || nativePath.split('/').pop() || 'file' };
+    if (nativePath) return { path: nativePath, bytes: f.size || 0, name: f.name || nativePath.split(/[\\/]/).pop() || 'file' };
     return null;
   };
 
@@ -356,7 +356,7 @@ if (api) {
 
       const uriPaths = extractUriListPaths(dt);
       if (uriPaths.length > 0) {
-        const uriItems = uriPaths.map(p => ({ name: p.split('/').pop() || p, path: p }));
+        const uriItems = uriPaths.map(p => ({ name: p.split(/[\\/]/).pop() || p, path: p }));
         if (shouldCollapseImageBatchToPaths(uriItems, imgBatchEnabled, imgBatchLimit)) {
           e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
           insertPlainText(target, `${uriPaths.join('\n')}\n`);
@@ -364,7 +364,7 @@ if (api) {
           return;
         }
         if (ux.fileLinkPaste) {
-          const linkableUris = uriPaths.filter(p => shouldCollapseFileToLink({ name: p.split('/').pop() || p, size: 0 }, maxFileBytes).collapse);
+          const linkableUris = uriPaths.filter(p => shouldCollapseFileToLink({ name: p.split(/[\\/]/).pop() || p, size: 0 }, maxFileBytes).collapse);
           if (linkableUris.length > 0) {
             e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
             insertPlainText(target, `${linkableUris.map(p => formatFileLinkSnippet(p)).join('\n')}\n`);

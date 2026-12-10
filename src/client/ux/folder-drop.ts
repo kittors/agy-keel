@@ -117,10 +117,13 @@ if (api) {
     for (const line of uriList.split(/\r?\n/)) {
       const s = line.trim();
       if (!s || s.startsWith('#')) continue;
-      if (s.startsWith('file://')) {
-        try { return decodeURIComponent(s.replace(/^file:\/\//, '')); } catch { return s.replace(/^file:\/\//, ''); }
+      if (/^file:\/\//i.test(s)) {
+        const raw = s.replace(/^file:\/\//i, '');
+        let dec = raw;
+        try { dec = decodeURIComponent(raw); } catch {}
+        return dec.replace(/^localhost\//i, '/').replace(/^\/([A-Za-z]:\/)/, '$1');
       }
-      if (s.startsWith('/')) return s;
+      if (s.startsWith('/') || /^[A-Za-z]:[\\/]/.test(s)) return s;
     }
     return '';
   };

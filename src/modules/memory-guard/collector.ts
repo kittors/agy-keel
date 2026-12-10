@@ -31,6 +31,15 @@ import {
   resolveServiceGroupMeta
 } from './task-classifier.ts';
 import {
+  collectWindowsSystemData,
+  isAntigravityGpuArgs,
+  isAntigravityMainArgs,
+  isAntigravityRendererArgs,
+  isKnownMcpArgs,
+  isLanguageServerArgs,
+  isSidecarLoaderArgs
+} from './win-collector.ts';
+import {
   collectProjectWorkspaces,
   isSystemOrDesktopAppProc,
   isValidProjectWorkspacePath,
@@ -93,45 +102,58 @@ export async function collectSystemSnapshot({
   currentPid = process.pid
 }: CollectSnapshotOptions = {}): Promise<MemorySnapshot> {
   const isMac = process.platform === 'darwin';
+  const isWin = process.platform === 'win32';
   const topArgs = ['-l', '1', '-F', '-R', '-s', '0', '-stats', 'pid,mem,cmprs'];
-  const [psOut, firstTopOut, swapOut, listenOut] = await Promise.all([
-    execSafe('ps', ['-axo', 'pid=,ppid=,rss=,pcpu=,etime=,args='], 8000),
-    isMac ? execSafe('top', topArgs, 15000) : Promise.resolve(''),
-    isMac ? execSafe('sysctl', ['-n', 'vm.swapusage'], 5000) : Promise.resolve(''),
-    execSafe('lsof', ['-nP', '-iTCP', '-sTCP:LISTEN', '-Fpcn'], 4000, true)
-  ]);
-
-  const procs = parsePsOutput(psOut);
-  let topMap = parseTopMemOutput(firstTopOut);
-  if (isMac && topMap.size === 0) {
-    const retryTopOut = await execSafe('top', topArgs, 12000);
-    topMap = parseTopMemOutput(retryTopOut);
-  }
+  let procs: ProcessInfo[] = [];
+  let topMap = new Map<number, { mem_mb: number; cmprs_mb: number }>();
+  let swap = { total_mb: 0, used_mb: 0, free_mb: 0 };
+  let listeningMap = new Map<number, ListeningPort[]>();
   const nowMs = Date.now();
   let memSource: 'footprint' | 'cached_footprint' | 'rss' = isMac ? 'rss' : 'footprint';
-  if (isMac && topMap.size > 0) {
-    memSource = 'footprint';
-    for (const [pid, val] of topMap.entries()) {
-      lastMacFootprintCache.set(pid, { mem_mb: val.mem_mb, cmprs_mb: val.cmprs_mb, tsMs: nowMs });
+
+  if (isWin) {
+    const winData = await collectWindowsSystemData();
+    procs = winData.procs;
+    swap = winData.swap;
+    listeningMap = winData.listeningMap;
+  } else {
+    const [psOut, firstTopOut, swapOut, listenOut] = await Promise.all([
+      execSafe('ps', ['-axo', 'pid=,ppid=,rss=,pcpu=,etime=,args='], 8000),
+      isMac ? execSafe('top', topArgs, 15000) : Promise.resolve(''),
+      isMac ? execSafe('sysctl', ['-n', 'vm.swapusage'], 5000) : Promise.resolve(''),
+      execSafe('lsof', ['-nP', '-iTCP', '-sTCP:LISTEN', '-Fpcn'], 4000, true)
+    ]);
+
+    procs = parsePsOutput(psOut);
+    topMap = parseTopMemOutput(firstTopOut);
+    if (isMac && topMap.size === 0) {
+      const retryTopOut = await execSafe('top', topArgs, 12000);
+      topMap = parseTopMemOutput(retryTopOut);
     }
-    if (lastMacFootprintCache.size > 1200) {
-      for (const [pid, rec] of lastMacFootprintCache.entries()) {
-        if (nowMs - rec.tsMs > FOOTPRINT_CACHE_TTL_MS) lastMacFootprintCache.delete(pid);
+    if (isMac && topMap.size > 0) {
+      memSource = 'footprint';
+      for (const [pid, val] of topMap.entries()) {
+        lastMacFootprintCache.set(pid, { mem_mb: val.mem_mb, cmprs_mb: val.cmprs_mb, tsMs: nowMs });
       }
-    }
-  } else if (isMac) {
-    let usedCache = false;
-    for (const p of procs) {
-      const rec = lastMacFootprintCache.get(p.pid);
-      if (rec && nowMs - rec.tsMs <= FOOTPRINT_CACHE_TTL_MS) {
-        topMap.set(p.pid, { mem_mb: Math.max(rec.mem_mb, p.rss_mb), cmprs_mb: rec.cmprs_mb });
-        usedCache = true;
+      if (lastMacFootprintCache.size > 1200) {
+        for (const [pid, rec] of lastMacFootprintCache.entries()) {
+          if (nowMs - rec.tsMs > FOOTPRINT_CACHE_TTL_MS) lastMacFootprintCache.delete(pid);
+        }
       }
+    } else if (isMac) {
+      let usedCache = false;
+      for (const p of procs) {
+        const rec = lastMacFootprintCache.get(p.pid);
+        if (rec && nowMs - rec.tsMs <= FOOTPRINT_CACHE_TTL_MS) {
+          topMap.set(p.pid, { mem_mb: Math.max(rec.mem_mb, p.rss_mb), cmprs_mb: rec.cmprs_mb });
+          usedCache = true;
+        }
+      }
+      if (usedCache) memSource = 'cached_footprint';
     }
-    if (usedCache) memSource = 'cached_footprint';
+    swap = parseSwapUsageOutput(swapOut);
+    listeningMap = parseListeningLsofOutput(listenOut);
   }
-  const swap = parseSwapUsageOutput(swapOut);
-  const listeningMap = parseListeningLsofOutput(listenOut);
 
   let lsProc: ProcessInfo | null = null;
   let agMain: ProcessInfo | null = null;
@@ -145,21 +167,17 @@ export async function collectSystemSnapshot({
     p.mem_mb = t ? t.mem_mb : p.rss_mb;
     p.cmprs_mb = t ? t.cmprs_mb : 0;
 
-    if (p.args.includes('Antigravity.app/Contents/Resources/bin/language_server --standalone')) {
+    if (isLanguageServerArgs(p.args)) {
       lsProc = p;
-    } else if (p.args.includes('Antigravity.app/Contents/MacOS/Antigravity') && p.ppid === 1) {
+    } else if (isAntigravityMainArgs(p.args, p.ppid)) {
       agMain = p;
-    } else if (p.args.includes('Antigravity Helper (Renderer)')) {
+    } else if (isAntigravityRendererArgs(p.args)) {
       renderers.push(p);
-    } else if (p.args.includes('Antigravity Helper') && p.args.includes('--type=gpu-process')) {
+    } else if (isAntigravityGpuArgs(p.args)) {
       gpuProcs.push(p);
-    } else if (p.args.includes('sidecar_sdk/register_loader.js') || p.pid === currentPid) {
+    } else if (isSidecarLoaderArgs(p.args) || p.pid === currentPid) {
       rawSidecars.push(p);
-    } else if (
-      p.args.includes('agy-fast/dist/mcp-server.mjs')
-      || p.args.includes('external-agent-mcp.mjs')
-      || p.args.includes('magpie mcp artifacts')
-    ) {
+    } else if (isKnownMcpArgs(p.args)) {
       mcps.push({ pid: p.pid, ppid: p.ppid, mem_mb: p.mem_mb, rss_mb: p.rss_mb, etime: p.etime || '', cmd: p.args.slice(0, 90) });
     }
   }
@@ -195,7 +213,7 @@ export async function collectSystemSnapshot({
   let lsFds = { total_fds: 0, closed_sockets: 0, brain_fds: 0, conv_db_fds: 0, cli_conv_fds: 0, max_dup_db: 0, max_dup_db_name: '' };
   let lsHasGomemlimit = false;
   let lsGomemlimitVal = '';
-  if (lsProc) {
+  if (lsProc && !isWin) {
     const [lsofOut, envOut] = await Promise.all([
       execSafe('lsof', ['-nP', '-p', String(lsProc.pid)], 12000),
       execSafe('ps', ['eww', '-p', String(lsProc.pid)], 4000)

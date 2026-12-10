@@ -1,12 +1,17 @@
 import type { ProcessInfo } from '../../types/memory.ts';
+import {
+  isLanguageServerArgs,
+  isProtectedSystemProcArgs,
+  isSidecarLoaderArgs
+} from './win-collector.ts';
 
 const ORPHAN_PATTERNS = [
-  'sidecar_sdk/register_loader.js',
-  'agy-fast/dist/mcp-server.mjs',
-  'scripts/external-agent-mcp.mjs',
-  'agy-powertools/sidecars',
-  'agy-session-spotlight/sidecars',
-  'agy-memory-guard/sidecars'
+  /sidecar_sdk[\\/]register_loader\.js/i,
+  /agy-fast[\\/]dist[\\/]mcp-server\.mjs/i,
+  /scripts[\\/]external-agent-mcp\.mjs/i,
+  /agy-powertools[\\/]sidecars/i,
+  /agy-session-spotlight[\\/]sidecars/i,
+  /agy-memory-guard[\\/]sidecars/i
 ];
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
@@ -20,8 +25,8 @@ export async function cleanOrphanSidecars(
   for (const p of rawProcs) {
     if (p.ppid !== 1 || (p.age_sec || 0) < minAgeSec) continue;
     const args = String(p.args || '');
-    if (!ORPHAN_PATTERNS.some(pat => args.includes(pat))) continue;
-    if (args.includes('Contents/MacOS/Antigravity') || args.includes('bin/language_server')) continue;
+    if (!ORPHAN_PATTERNS.some(pat => pat.test(args))) continue;
+    if (args.includes('Contents/MacOS/Antigravity') || isLanguageServerArgs(args) || /Antigravity\.exe/i.test(args)) continue;
     try {
       killFn(p.pid, 'SIGTERM');
       await sleep(900);
@@ -49,11 +54,11 @@ export function restartSidecarProcess({
   const targetPid = Number(pid);
   if (!Number.isInteger(targetPid) || targetPid <= 1) return { ok: false, error: '无效的 PID' };
   if (targetPid === currentPid) return { ok: false, error: '不允许重启 Keel 自身进程' };
-  const lsProc = rawProcs.find(p => String(p.args || '').includes('Antigravity.app/Contents/Resources/bin/language_server --standalone'));
+  const lsProc = rawProcs.find(p => isLanguageServerArgs(p.args));
   if (!lsProc) return { ok: false, error: '未检测到运行中的核心引擎' };
   const target = rawProcs.find(p => p.pid === targetPid);
   if (!target) return { ok: false, error: `进程 PID ${targetPid} 不存在` };
-  if (target.ppid !== lsProc.pid || !String(target.args || '').includes('sidecar_sdk/register_loader.js')) {
+  if (target.ppid !== lsProc.pid || !isSidecarLoaderArgs(target.args)) {
     return { ok: false, error: '安全拦截：目标不是受核心引擎托管的第三方插件服务' };
   }
   try {
@@ -81,22 +86,14 @@ export function terminateSessionTaskProcess({
   if (!Number.isInteger(targetPid) || targetPid <= 1) return { ok: false, error: '无效的进程号' };
   if (targetPid === currentPid) return { ok: false, error: '安全拦截：不允许终止 Keel 自身进程' };
   const byPid = new Map(rawProcs.map(p => [p.pid, p]));
-  const lsProc = rawProcs.find(p => String(p.args || '').includes('Antigravity.app/Contents/Resources/bin/language_server --standalone'));
+  const lsProc = rawProcs.find(p => isLanguageServerArgs(p.args));
   if (!lsProc) return { ok: false, error: '未检测到运行中的核心引擎' };
   if (targetPid === lsProc.pid) return { ok: false, error: '安全拦截：不允许终止核心引擎' };
   const target = byPid.get(targetPid);
   if (!target) return { ok: false, error: '目标任务进程已退出或不存在' };
 
   const args = String(target.args || '');
-  if (
-    args.includes('Antigravity.app/Contents/')
-    || args.includes('Antigravity Helper')
-    || args.includes('sidecar_sdk/register_loader.js')
-    || args.includes('agy-fast/dist/mcp-server.mjs')
-    || args.includes('external-agent-mcp.mjs')
-    || args.includes('magpie mcp artifacts')
-    || /^\/(?:System|usr\/libexec|usr\/sbin|sbin|Applications)\//.test(args)
-  ) {
+  if (isProtectedSystemProcArgs(args)) {
     return { ok: false, error: '安全拦截：目标为核心程序、系统服务、插件服务或 MCP，不可终止' };
   }
 
@@ -107,7 +104,7 @@ export function terminateSessionTaskProcess({
     if (cur === lsProc.pid) { underLs = true; break; }
     const parent = byPid.get(cur);
     if (!parent) break;
-    if (String(parent.args || '').includes('sidecar_sdk/register_loader.js')) {
+    if (isSidecarLoaderArgs(parent.args)) {
       return { ok: false, error: '安全拦截：目标属于插件内部进程' };
     }
     cur = parent.ppid;

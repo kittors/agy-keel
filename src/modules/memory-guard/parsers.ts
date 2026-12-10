@@ -234,7 +234,7 @@ export function computeGrowthSlopeMbPerHour(history: Array<{ ts?: number; ls_mem
 
 export async function execSafe(cmd: string, args: string[], timeout = 8000, allowNonZeroStdout = false): Promise<string> {
   try {
-    const { stdout } = await execFileAsync(cmd, args, { timeout, maxBuffer: 16 * 1024 * 1024 });
+    const { stdout } = await execFileAsync(cmd, args, { timeout, maxBuffer: 16 * 1024 * 1024, windowsHide: true });
     return stdout || '';
   } catch (err) {
     const e = err as { stdout?: unknown } | null;
@@ -244,6 +244,7 @@ export async function execSafe(cmd: string, args: string[], timeout = 8000, allo
 }
 
 export async function getProcCwd(pid: number): Promise<string> {
+  if (process.platform === 'win32') return '';
   const out = await execSafe('lsof', ['-a', '-d', 'cwd', '-p', String(pid), '-Fn'], 3000, true);
   for (const line of out.split(/\r?\n/)) {
     if (line.startsWith('n')) return line.slice(1);
@@ -253,6 +254,7 @@ export async function getProcCwd(pid: number): Promise<string> {
 
 export async function collectProcDetailsBatch(pids: number[] = []): Promise<Map<number, ProcDetailRecord>> {
   const details = new Map<number, ProcDetailRecord>();
+  if (process.platform === 'win32') return details;
   const valid = [...new Set(pids.filter(p => Number.isInteger(p) && p > 1))].slice(0, 72);
   if (!valid.length) return details;
   const out = await execSafe('lsof', ['-nP', '-p', valid.join(','), '-a', '-d', 'cwd,0,1,2', '-Fn'], 4000, true);

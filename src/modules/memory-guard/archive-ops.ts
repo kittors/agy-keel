@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, statSync, unlinkSync } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import type { MemoryGuardConfig } from '../../types/config.ts';
 import { invalidateHotspotCache, scanFdHotspotsAsync, walkPngFilesAsync } from './hotspot-scanner.ts';
@@ -198,8 +198,8 @@ export async function archiveIdleBrainPngs(
     const stamp = new Date(nowMs).toISOString().replace(/[:.]/g, '-');
     const tarName = `brain-${item.conversationId}-png-${stamp}.tar.gz`;
     const tarPath = join(archiveBrainDir, tarName);
-    await execFileAsync('tar', ['-czf', tarPath, '-C', convDir, ...item.pngs.map(p => p.rel)], { timeout: 60000 });
-    const { stdout } = await execFileAsync('tar', ['-tzf', tarPath], { timeout: 30000 });
+    await execFileAsync('tar', ['-czf', tarName, '-C', convDir, ...item.pngs.map(p => p.rel)], { cwd: archiveBrainDir, timeout: 60000, windowsHide: true });
+    const { stdout } = await execFileAsync('tar', ['-tzf', tarName], { cwd: archiveBrainDir, timeout: 30000, windowsHide: true });
     const count = stdout.split(/\r?\n/).filter(Boolean).length;
     if (count < item.pngs.length) { unlinkSync(tarPath); continue; }
     for (const p of item.pngs) { try { unlinkSync(p.full); } catch {} }
@@ -310,15 +310,18 @@ export async function restoreBrainArchive(
   }
   const safeRoot = resolve(archiveDir || archiveBrainDir || '');
   const resolvedTar = resolve(target.path);
-  if (!resolvedTar.startsWith(`${safeRoot}/`)) return { ok: false, error: '归档路径越界，已拒绝解压' };
+  const relFromRoot = relative(safeRoot, resolvedTar);
+  if (!relFromRoot || relFromRoot.startsWith('..') || isAbsolute(relFromRoot)) return { ok: false, error: '归档路径越界，已拒绝解压' };
   const destDir = join(brainDir, target.conversationId);
   mkdirSync(destDir, { recursive: true });
-  const { stdout } = await execFileAsync('tar', ['-tzf', resolvedTar], { timeout: 30000 });
+  const tarDir = dirname(resolvedTar);
+  const tarBase = basename(resolvedTar);
+  const { stdout } = await execFileAsync('tar', ['-tzf', tarBase], { cwd: tarDir, timeout: 30000, windowsHide: true });
   const members = stdout.split(/\r?\n/).filter(Boolean);
   for (const m of members) {
-    if (m.startsWith('/') || m.split('/').includes('..')) return { ok: false, error: `归档内存在非法路径条目：${m}` };
+    if (m.startsWith('/') || m.startsWith('\\') || /^[A-Za-z]:/.test(m) || m.split(/[\\/]/).includes('..')) return { ok: false, error: `归档内存在非法路径条目：${m}` };
   }
-  await execFileAsync('tar', ['-xzf', resolvedTar, '-C', destDir], { timeout: 60000 });
+  await execFileAsync('tar', ['-xzf', tarBase, '-C', destDir], { cwd: tarDir, timeout: 60000, windowsHide: true });
   return { ok: true, restoredCount: members.length, conversationId: target.conversationId, destDir };
 }
 

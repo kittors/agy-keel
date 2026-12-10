@@ -54,11 +54,11 @@ export function groupItemsByServiceCategory(items: SessionTaskItem[] = []): Serv
 }
 
 export function extractProjectHint(args: string, cwd = ''): string {
-  const m = /\/([^/\s]+)\/node_modules\b/i.exec(String(args || ''));
+  const m = /[\\/]([^\\/\s]+)[\\/]node_modules\b/i.exec(String(args || ''));
   if (m && m[1] && !/^\.|@/.test(m[1])) return m[1];
-  const cleanCwd = String(cwd || '').replace(/\/+$/, '');
-  if (cleanCwd && cleanCwd !== '/' && !/^\/(?:Users|home|tmp|var|private\/tmp)$/.test(cleanCwd)) {
-    const base = basename(cleanCwd);
+  const cleanCwd = String(cwd || '').replace(/\\/g, '/').replace(/\/+$/, '');
+  if (cleanCwd && cleanCwd !== '/' && !/^(?:\/(?:Users|home|tmp|var|private\/tmp)|[A-Za-z]:(?:\/Users)?)$/i.test(cleanCwd)) {
+    const base = cleanCwd.split('/').pop() || basename(cleanCwd);
     if (base && !base.startsWith('.')) return base;
   }
   return '';

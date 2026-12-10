@@ -1,9 +1,8 @@
-import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { buildOpenFileCommand, launchDetachedOsCommand, normalizeLocalFilePath } from '../core/os-open.ts';
 import { CUSTOM_CSS_PATH, LEGACY_PASTE_ATTACHMENT_DIR, PASTE_ATTACHMENT_DIR } from '../core/paths.ts';
 import { loadFullZhDict, loadFullZhTemplates } from '../modules/workspace/i18n/index.ts';
 import { readManagedRulesStatus } from '../modules/workspace/rules-manager.ts';
@@ -47,11 +46,7 @@ function pruneOldPasteAttachments(nowMs = Date.now()): void {
 }
 
 function expandLocalPath(raw: string): string {
-  const trimmed = String(raw || '').trim();
-  if (!trimmed) return '';
-  if (trimmed === '~') return homedir();
-  if (trimmed.startsWith('~/')) return join(homedir(), trimmed.slice(2));
-  return trimmed;
+  return normalizeLocalFilePath(raw);
 }
 
 function fmtPasteStamp(nowMs = Date.now()): string {
@@ -230,15 +225,14 @@ export async function handleUxRoutes(ctx: RouteContext): Promise<boolean> {
       sendJson(res, 404, { ok: false, error: '文件或目录不存在' });
       return true;
     }
-    const safeTarget = line ? `${targetPath}:${line}` : targetPath;
-    const [cmd, cmdArgs]: [string, string[]] = editor === 'code'
-      ? ['code', ['-g', safeTarget]]
-      : editor === 'cursor'
-        ? ['cursor', ['-g', safeTarget]]
-        : editor === 'finder'
-          ? (process.platform === 'darwin' ? ['open', ['-R', targetPath]] : ['xdg-open', [dirname(targetPath)]])
-          : (process.platform === 'darwin' ? ['open', [targetPath]] : (process.platform === 'win32' ? ['cmd', ['/c', 'start', '', targetPath]] : ['xdg-open', [targetPath]]));
-    execFile(cmd, cmdArgs, { timeout: 4000 }, () => {});
+    let isDirectory = false;
+    try { isDirectory = statSync(targetPath).isDirectory(); } catch {}
+    const spec = buildOpenFileCommand(targetPath, { editor, line, isDirectory });
+    const launched = launchDetachedOsCommand(spec);
+    if (!launched.ok) {
+      sendJson(res, 500, { ok: false, error: launched.error || '打开文件失败' });
+      return true;
+    }
     sendJson(res, 200, { ok: true, path: targetPath, line, editor });
     return true;
   }

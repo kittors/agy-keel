@@ -12,23 +12,32 @@ import { readTailUtf8 } from './parsers.ts';
 const CONV_META_CACHE = new Map<string, { ts: number; workspaces: string[]; taskSnippets: string[] }>();
 const CONV_META_TTL_MS = 20_000;
 
-const EXCLUDED_APP_OR_SYSTEM_RE = /(?:^\/(?:System|usr\/libexec|usr\/sbin|sbin)\/|^\/Applications\/|\/Applications\/[^/\s]+\.app\/Contents\/|Antigravity\.app\/Contents\/|Antigravity Helper|sidecar_sdk\/register_loader\.js|agy-fast\/dist\/mcp-server\.mjs|external-agent-mcp\.mjs|magpie mcp|\/Library\/(?:PrivilegedHelperTools|Application Support|Frameworks|Containers)\/|\b(?:com\.apple\.|ControlCenter|rapportd|sharingd|mDNSResponder|WindowServer|launchd|CloudDocs|Dropbox|WeChat|QQ|Feishu|Lark|Clash|mihomo|Tailscale|OrbStack|Raycast|Magpie|iShot)\b)/i;
+const EXCLUDED_APP_OR_SYSTEM_RE = /(?:^\/(?:System|usr\/libexec|usr\/sbin|sbin)\/|^\/Applications\/|\/Applications\/[^/\s]+\.app\/Contents\/|Antigravity\.app\/Contents\/|Antigravity Helper|Antigravity\.exe|sidecar_sdk[\\/]register_loader\.js|agy-fast[\\/]dist[\\/]mcp-server\.mjs|external-agent-mcp\.mjs|magpie mcp|\/Library\/(?:PrivilegedHelperTools|Application Support|Frameworks|Containers)\/|^["']?[A-Za-z]:[\\/]Windows[\\/]|\b(?:com\.apple\.|ControlCenter|rapportd|sharingd|mDNSResponder|WindowServer|launchd|CloudDocs|Dropbox|WeChat|QQ|Feishu|Lark|Clash|mihomo|Tailscale|OrbStack|Raycast|Magpie|iShot|svchost\.exe|explorer\.exe|dwm\.exe|csrss\.exe|lsass\.exe|services\.exe|SearchHost\.exe|RuntimeBroker\.exe)\b)/i;
+
+function normalizeSlashPath(p = ''): string {
+  return String(p || '').trim().replace(/\\/g, '/').replace(/\/+$/, '');
+}
 
 export function isMeaningfulCwd(p = ''): boolean {
-  const s = String(p || '').trim().replace(/\/+$/, '');
-  return Boolean(s && s !== '/' && s !== '/tmp' && s !== '/private/tmp' && !s.startsWith('/var/folders/'));
+  const s = normalizeSlashPath(p);
+  if (!s || s === '/' || s === '/tmp' || s === '/private/tmp' || s.startsWith('/var/folders/')) return false;
+  if (/^[A-Za-z]:$/i.test(s) || /^[A-Za-z]:\/(?:Windows|Program Files(?: \(x86\))?)(?:\/|$)/i.test(s)) return false;
+  if (/\/AppData\/Local\/Temp(?:\/|$)/i.test(s)) return false;
+  return true;
 }
 
 export function isValidProjectWorkspacePath(raw = ''): boolean {
-  const clean = String(raw || '').trim().replace(/\/+$/, '');
-  if (!clean || !clean.startsWith('/')) return false;
+  const clean = normalizeSlashPath(raw).replace(/^\/([A-Za-z]:\/)/, '$1');
+  const isWinAbs = /^[A-Za-z]:\//.test(clean);
+  if (!clean || (!clean.startsWith('/') && !isWinAbs)) return false;
   if (clean === '/' || clean === '/tmp' || clean === '/private/tmp') return false;
   if (/^\/(?:System|Library|Applications|usr|bin|sbin|var|private\/var|etc|opt\/homebrew)\b/i.test(clean)) return false;
-  if (/\/(?:\.orca|orca\/workspaces|\.gemini|\.Trash|Library\/Containers|Library\/Application Support|node_modules)\b/i.test(clean)) return false;
-  const segs = clean.split('/').filter(Boolean);
-  if (segs[0] === 'Users' && segs.length < 3) return false;
-  if (segs[0] === 'home' && segs.length < 3) return false;
-  return segs.length >= 2;
+  if (/^[A-Za-z]:\/(?:Windows|Program Files|Program Files \(x86\)|ProgramData|PerfLogs|\$Recycle\.Bin)\b/i.test(clean)) return false;
+  if (/\/(?:\.orca|orca\/workspaces|\.gemini|\.Trash|Library\/Containers|Library\/Application Support|AppData\/(?:Local|Roaming)|node_modules)\b/i.test(clean)) return false;
+  const segs = (isWinAbs ? clean.slice(3) : clean.slice(1)).split('/').filter(Boolean);
+  if (!segs.length) return false;
+  if (/^(?:Users|home)$/i.test(segs[0]) && segs.length < 3) return false;
+  return isWinAbs ? segs.length >= 1 : segs.length >= 2;
 }
 
 export function isSystemOrDesktopAppProc(args = ''): boolean {
@@ -63,9 +72,9 @@ export function collectProjectWorkspaces(
   const byPath = new Map<string, ProjectWorkspaceEntry>();
   const addWorkspace = (rawPath: string, projectName = '', updatedAtMs = 0) => {
     if (!isValidProjectWorkspacePath(rawPath)) return;
-    const path = String(rawPath).trim().replace(/\/+$/, '');
-    const key = path.toLowerCase();
-    const resolvedName = String(projectName || '').trim() || basename(path);
+    const path = String(rawPath).trim().replace(/[\\/]+$/, '');
+    const key = normalizeSlashPath(path).replace(/^\/([A-Za-z]:\/)/, '$1').toLowerCase();
+    const resolvedName = String(projectName || '').trim() || path.split(/[\\/]/).pop() || basename(path);
     const existing = byPath.get(key);
     if (!existing) {
       byPath.set(key, { path, pathLow: key, projectName: resolvedName, updatedAtMs: Number(updatedAtMs || 0) });
@@ -103,9 +112,9 @@ export function matchWorkspaceForProc(
   projectWorkspaces: ProjectWorkspaceEntry[] = []
 ): ProjectWorkspaceEntry | null {
   if (!Array.isArray(projectWorkspaces) || !projectWorkspaces.length) return null;
-  const cleanCwd = isMeaningfulCwd(cwd) ? String(cwd).trim().replace(/\/+$/, '') : '';
+  const cleanCwd = isMeaningfulCwd(cwd) ? normalizeSlashPath(cwd).replace(/^\/([A-Za-z]:\/)/, '$1') : '';
   const cwdLow = cleanCwd.toLowerCase();
-  const argsLow = String(args || '').toLowerCase();
+  const argsLow = String(args || '').replace(/\\/g, '/').toLowerCase();
   if (cwdLow) {
     for (const ws of projectWorkspaces) {
       if (cwdLow === ws.pathLow || cwdLow.startsWith(`${ws.pathLow}/`)) return ws;
@@ -143,7 +152,7 @@ export function buildProcLineageContext(
       if (det?.convId) {
         directConvId = det.convId;
       } else {
-        const cm = args.match(/\/antigravity\/brain\/([a-zA-Z0-9_-]{6,128})\//);
+        const cm = args.replace(/\\/g, '/').match(/\/antigravity\/brain\/([a-zA-Z0-9_-]{6,128})\//i);
         if (cm?.[1]) directConvId = cm[1];
       }
     }
@@ -165,11 +174,11 @@ function readConversationWorkspaces(brainDir: string, convId: string, nowMs: num
   if (convDir && existsSync(convDir)) {
     const tail = readTailUtf8(join(convDir, '.system_generated', 'logs', 'transcript.jsonl'), 98304);
     if (tail) {
-      const wsRe = /"(?:workspaceUris|file:\/\/|Cwd|Path)":\s*\[?\s*"(?:file:\/\/)?(\/Users\/[^"\s,\]}]+)/gi;
+      const wsRe = /"(?:workspaceUris|file:\/\/|Cwd|Path)":\s*\[?\s*"(?:file:\/\/\/?)?((?:\/Users\/|\/home\/|[A-Za-z]:[\\/])[^"\s,\]}]+)/gi;
       let m: RegExpExecArray | null;
       while ((m = wsRe.exec(tail)) !== null) {
-        const dir = m[1].replace(/\/[^/]+\.[a-zA-Z0-9]{1,8}$/, '');
-        if (dir.length > 10) workspaces.add(dir);
+        const dir = m[1].replace(/\\\\/g, '/').replace(/\\/g, '/').replace(/\/[^/]+\.[a-zA-Z0-9]{1,8}$/, '');
+        if (dir.length > 6) workspaces.add(dir);
       }
       const cmdRe = /"CommandLine":\s*"([^"]{4,220})"/g;
       while ((m = cmdRe.exec(tail)) !== null) {

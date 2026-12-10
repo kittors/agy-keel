@@ -221,7 +221,7 @@ export function renderSettingsClientScript(opts: SettingsClientOptions): string 
     '        rowHtml("自动无损归档陈旧 CLI 库", "降低长期运行后的 SQLite 文件打开数", switchHtml("memory.autoArchiveStaleCliDbs", mem.autoArchiveStaleCliDbs, "自动归档 CLI 库")),',
     '        rowHtml("自动回收孤儿进程与大输出", "仅清理脱离主程序的残留服务与超 24 小时临时大输出", switchHtml("memory.autoCleanupOrphanSidecars", mem.autoCleanupOrphanSidecars, "自动清理孤儿")),',
     '        rowHtml("自动守护启动器内存限额", "客户端升级覆盖后自动恢复 GOMEMLIMIT 与 GOGC 参数", switchHtml("memory.autoHealLauncherMemLimit", mem.autoHealLauncherMemLimit, "守护启动器限额")),',
-    '        rowHtml("高危内存桌面通知", "超出高危阈值时推送 macOS 通知并自动冷却防打扰", switchHtml("memory.enableNotifications", mem.enableNotifications, "系统通知")),',
+    '        rowHtml("高危内存桌面通知", /Mac/i.test(navigator.platform || navigator.userAgent || "") ? "超出高危阈值时推送 macOS 通知并自动冷却防打扰" : "超出高危阈值时推送系统通知（当前仅支持 macOS 通知中心）", switchHtml("memory.enableNotifications", mem.enableNotifications, "系统通知")),',
     '        launchdRow',
     '      ].join("")),',
     '      thresholdDetails,',

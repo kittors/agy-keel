@@ -15,6 +15,7 @@ import {
   isPureShellWrapper,
   resolveServiceGroupMeta
 } from './task-classifier.ts';
+import { isAntigravityHelperArgs, isKnownMcpArgs, isSidecarLoaderArgs } from './win-collector.ts';
 import {
   buildCandidateSessions,
   buildProcLineageContext,
@@ -100,11 +101,8 @@ export function extractSessionTasks(
     const args = String(proc.args || '').trim();
     if (!args || args === '<defunct>' || /^\(<defunct>\)$/.test(args)) continue;
     const isKnown = knownPids.has(proc.pid);
-    const isAntigravityHelper = args.includes('Antigravity Helper') || args.includes('Antigravity.app/Contents/');
-    const isMcpOrSidecar = args.includes('sidecar_sdk/register_loader.js')
-      || args.includes('agy-fast/dist/mcp-server.mjs')
-      || args.includes('external-agent-mcp.mjs')
-      || args.includes('magpie mcp artifacts');
+    const isAntigravityHelper = isAntigravityHelperArgs(args);
+    const isMcpOrSidecar = isSidecarLoaderArgs(args) || isKnownMcpArgs(args);
     if (isKnown || isMcpOrSidecar) continue;
 
     if (isAntigravityHelper) extraHelpers.push(proc);

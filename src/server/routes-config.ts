@@ -1,4 +1,3 @@
-import { execFile } from 'node:child_process';
 import { exportConfigBundle, parseImportedConfigBundle } from '../core/config.ts';
 import {
   inspectDockLauncherStatus,
@@ -10,6 +9,7 @@ import {
   inspectDirectCdpLauncher,
   removeDirectCdpLauncher
 } from '../core/launcher.ts';
+import { buildOpenUrlCommand, launchDetachedOsCommand } from '../core/os-open.ts';
 import { CONFIG_PATH } from '../core/paths.ts';
 import { buildRemoteClientSlice } from '../modules/workspace/enhancer-manifest.ts';
 import { syncManagedSessionRules } from '../modules/workspace/rules-manager.ts';
@@ -59,6 +59,7 @@ export async function handleConfigAndSystemRoutes(ctx: RouteContext): Promise<bo
       : null;
     sendJson(res, 200, {
       version,
+      platform: process.platform,
       config: configStore.get(),
       modules: registry.stats(),
       cdp: { ...cdpHub.getStatus(), bootstrap: cdpBootstrap.getStatus() },
@@ -161,10 +162,8 @@ export async function handleConfigAndSystemRoutes(ctx: RouteContext): Promise<bo
       sendJson(res, 400, { ok: false, error: '无效的 HTTP/HTTPS 地址' });
       return true;
     }
-    const opener = process.platform === 'darwin' ? 'open' : (process.platform === 'win32' ? 'cmd' : 'xdg-open');
-    const args = process.platform === 'win32' ? ['/c', 'start', '', rawUrl] : [rawUrl];
-    execFile(opener, args, { timeout: 4000 }, () => {});
-    sendJson(res, 200, { ok: true, url: rawUrl });
+    const launched = launchDetachedOsCommand(buildOpenUrlCommand(rawUrl));
+    sendJson(res, launched.ok ? 200 : 500, launched.ok ? { ok: true, url: rawUrl } : { ok: false, error: launched.error || '打开链接失败' });
     return true;
   }
 

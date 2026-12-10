@@ -35,11 +35,12 @@ function decodeWorkspaceUri(uri = ''): string {
   const s = String(uri || '').trim();
   if (!s) return '';
   let raw = s;
-  if (raw.startsWith('file://')) {
+  if (/^file:\/\//i.test(raw)) {
     raw = raw.slice('file://'.length);
     try { raw = decodeURIComponent(raw); } catch {}
+    if (/^localhost\//i.test(raw)) raw = raw.slice('localhost'.length);
   }
-  return raw.replace(/\/+$/, '');
+  return raw.replace(/^[\\/]([A-Za-z]:[\\/])/, '$1').replace(/[\\/]+$/, '');
 }
 
 function parseWorkspaceUris(raw = ''): string[] {

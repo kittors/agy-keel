@@ -5,8 +5,9 @@ export interface ParsedFileRef {
   line: number | null;
 }
 
-const PROTOCOL_RE = /[a-zA-Z][a-zA-Z0-9+.-]*:\/\//;
-const KNOWN_ROOT_SEG_RE = /^(?:Users|Volumes|Applications|opt|var|tmp|etc|Library|private|home|root|srv|mnt|workspace|data|app|System|nix|usr)$/;
+const PROTOCOL_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//;
+const WIN_ABS_RE = /^[A-Za-z]:[\\/]/;
+const KNOWN_ROOT_SEG_RE = /^(?:Users|Volumes|Applications|opt|var|tmp|etc|Library|private|home|root|srv|mnt|workspace|data|app|System|nix|usr|Program Files|Program Files \(x86\)|ProgramData|Windows)$/i;
 const REAL_EXT_RE = /\.[a-zA-Z][a-zA-Z0-9]{0,11}$/;
 const IPV4_LIKE_RE = /^\d{1,3}(?:\.\d{1,3}){1,3}$/;
 
@@ -15,11 +16,14 @@ export function normalizeRawPath(raw: string, opts: { allowBareDir?: boolean } =
   if (!clean) return null;
   const fromFileUri = /^file:\/\//i.test(clean);
   if (fromFileUri) {
-    try { clean = decodeURIComponent(clean.replace(/^file:\/\//i, '')); }
-    catch { clean = clean.replace(/^file:\/\//i, ''); }
+    const stripped = clean.replace(/^file:\/\//i, '');
+    try { clean = decodeURIComponent(stripped); } catch { clean = stripped; }
+    if (/^localhost\//i.test(clean)) clean = clean.slice('localhost'.length);
   } else if (PROTOCOL_RE.test(clean) || clean.startsWith('//')) {
     return null;
   }
+  // 修复 file:///C:/foo 解析后残留的前导斜杠 /C:/foo
+  if (/^[\\/][A-Za-z]:[\\/]/.test(clean)) clean = clean.slice(1);
 
   let line: number | null = null;
   const hashIdx = clean.indexOf('#');
@@ -28,25 +32,30 @@ export function normalizeRawPath(raw: string, opts: { allowBareDir?: boolean } =
     if (m) line = Number(m[1]);
     clean = clean.slice(0, hashIdx);
   }
-  const colonMatch = /^((?:\/|~\/)[^\s"'`<>:]+):(\d+)(?::\d+)?$/.exec(clean);
+  const colonMatch = /^((?:[A-Za-z]:[\\/]|\/|~\/)[^\r\n"'`<>:]+):(\d+)(?::\d+)?$/.exec(clean);
   if (colonMatch) {
     clean = colonMatch[1];
     line = Number(colonMatch[2]);
   }
-  if (!/^(?:\/|~\/)[^\s"'`<>]+$/.test(clean) || clean.length < 3 || clean.includes('://')) return null;
+  const isWinAbs = WIN_ABS_RE.test(clean);
+  const isHome = clean.startsWith('~/') || clean.startsWith('~\\');
+  if (!isWinAbs && !isHome && !clean.startsWith('/')) return null;
+  if (/[\r\n"'`<>]/.test(clean) || clean.length < 3 || clean.includes('://')) return null;
+  const allowBareDir = Boolean(opts.allowBareDir || fromFileUri);
+  if (!allowBareDir && /\s/.test(clean) && !REAL_EXT_RE.test(clean)) return null;
 
-  const isHome = clean.startsWith('~/');
-  const segs = (isHome ? clean.slice(2) : clean.slice(1)).split('/').filter(Boolean);
+  const rest = isWinAbs ? clean.slice(3) : (isHome ? clean.slice(2) : clean.slice(1));
+  const segs = rest.split(/[\\/]+/).filter(Boolean);
   if (segs.length === 0) return null;
   const last = segs[segs.length - 1];
   if (IPV4_LIKE_RE.test(segs[0]) || IPV4_LIKE_RE.test(last)) return null;
 
-  const allowBareDir = Boolean(opts.allowBareDir || fromFileUri);
   if (!allowBareDir) {
     const hasRealExt = REAL_EXT_RE.test(last);
     if (!hasRealExt) {
-      if (!isHome && !(segs.length >= 2 && KNOWN_ROOT_SEG_RE.test(segs[0]))) return null;
-    } else if (!isHome && segs.length < 2) {
+      if (!isHome && !isWinAbs && !(segs.length >= 2 && KNOWN_ROOT_SEG_RE.test(segs[0]))) return null;
+      if (isWinAbs && segs.length < 2 && !KNOWN_ROOT_SEG_RE.test(segs[0])) return null;
+    } else if (!isHome && !isWinAbs && segs.length < 2) {
       return null;
     }
   }
@@ -59,7 +68,7 @@ export function extractPathFromText(rawText: string): ParsedFileRef | null {
   if (trimmed.split(/\r?\n/).length > 2) return null;
   const stripped = trimmed.replace(/[a-zA-Z][a-zA-Z0-9+.-]*:\/\/\S+/g, ' ').trim();
   if (!stripped) return null;
-  const m = /(?:^|[\s([{"'`,;])((?:\/|~\/)[a-zA-Z0-9._\-\/\u4e00-\u9fa5]+\.[a-zA-Z][a-zA-Z0-9]{0,11})(?::(\d+))?(?=$|[\s)\]}"'`,;])/.exec(stripped);
+  const m = /(?:^|[\s([{"'`,;])((?:[A-Za-z]:[\\/]|\/|~\/)[a-zA-Z0-9._\-\/\\\u4e00-\u9fa5]+\.[a-zA-Z][a-zA-Z0-9]{0,11})(?::(\d+))?(?=$|[\s)\]}"'`,;])/.exec(stripped);
   if (!m) return null;
   const rest = stripped.replace(m[0], '').replace(/\s+/g, '');
   if (rest.length > 48) return null;
@@ -267,8 +276,10 @@ if (api) {
       e.stopImmediatePropagation();
       closeNativeHostMenu();
 
-      const baseName = ref.path.split('/').pop() || ref.path;
+      const baseName = ref.path.split(/[\\/]/).pop() || ref.path;
       const pathWithLine = ref.line ? `${ref.path}:${ref.line}` : ref.path;
+      const ua = String(navigator.userAgent || navigator.platform || '');
+      const revealLabel = /Win/i.test(ua) ? '在资源管理器中定位' : (/Mac/i.test(ua) ? '在访达中定位' : '在文件管理器中定位');
       const menu = document.createElement('div');
       menu.id = MENU_ID;
       menu.setAttribute('data-agy-ext-root', api.EXT_ROOT);
@@ -278,7 +289,7 @@ if (api) {
       const items: Array<{ sep?: boolean; act?: string; label?: string; hint?: string }> = [
         { act: 'open:code', label: '在 VS Code 中打开', hint: ref.line ? `:${ref.line}` : '' },
         { act: 'open:cursor', label: '在 Cursor 中打开', hint: ref.line ? `:${ref.line}` : '' },
-        { act: 'open:finder', label: '在访达中定位' },
+        { act: 'open:finder', label: revealLabel },
         { act: 'open:default', label: '用系统默认程序打开' },
         { sep: true },
         { act: 'quote', label: '引用到输入框', hint: '@' },
@@ -299,10 +310,12 @@ if (api) {
           hideMenu();
           if (act.startsWith('open:')) {
             const editor = act.slice(5);
-            api.apiFetch('/api/ux/open-file', {
+            void api.apiFetch<{ ok?: boolean; error?: string }>('/api/ux/open-file', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ path: ref.path, line: ref.line, editor })
+            }).then(res => {
+              if (res && res.ok === false) showHint(res.error || '无法打开目标文件');
             });
           } else if (act === 'quote') {
             const ok = insertIntoComposer(ref.line ? `@${ref.path}:${ref.line} ` : `@${ref.path} `);
