@@ -139,7 +139,7 @@ export function shouldCollapseImageBatchToPaths(
 
 export function isEphemeralSandboxPath(rawPath: string): boolean {
   const norm = String(rawPath || '').replace(/\\/g, '/');
-  return /\/Library\/Containers\/|\/var\/folders\/|\/temp\/RWTemp\/|\/AppData\/Local\/Temp\//i.test(norm);
+  return !/\/agy-keel-paste(?:-\d+)?\//i.test(norm) && /\/Library\/Containers\/|\/var\/folders\/|\/temp\/RWTemp\/|\/AppData\/Local\/Temp\//i.test(norm);
 }
 
 export function formatFileLinkSnippet(absPath: string): string {

@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync,
 import { homedir } from 'node:os';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { CUSTOM_CSS_PATH, PASTE_ATTACHMENT_DIR } from '../core/paths.ts';
+import { CUSTOM_CSS_PATH, LEGACY_PASTE_ATTACHMENT_DIR, PASTE_ATTACHMENT_DIR } from '../core/paths.ts';
 import { loadFullZhDict, loadFullZhTemplates } from '../modules/workspace/i18n/index.ts';
 import { readManagedRulesStatus } from '../modules/workspace/rules-manager.ts';
 import { askBtwSideChat, translateText } from '../modules/workspace/translator.ts';
@@ -31,17 +31,19 @@ function sanitizeAttachName(rawName: string, fallbackExt = '.bin'): string {
 function pruneOldPasteAttachments(nowMs = Date.now()): void {
   if (nowMs - lastPruneMs < 10 * 60_000) return;
   lastPruneMs = nowMs;
-  try {
-    if (!existsSync(PASTE_ATTACHMENT_DIR)) return;
-    const cutoff = nowMs - 7 * 24 * 3600_000;
-    for (const name of readdirSync(PASTE_ATTACHMENT_DIR)) {
-      const full = join(PASTE_ATTACHMENT_DIR, name);
-      try {
-        const st = statSync(full);
-        if (st.isFile() && st.mtimeMs < cutoff) unlinkSync(full);
-      } catch {}
-    }
-  } catch {}
+  const cutoff = nowMs - 7 * 24 * 3600_000;
+  for (const dir of [PASTE_ATTACHMENT_DIR, LEGACY_PASTE_ATTACHMENT_DIR]) {
+    try {
+      if (!existsSync(dir)) continue;
+      for (const name of readdirSync(dir)) {
+        const full = join(dir, name);
+        try {
+          const st = statSync(full);
+          if (st.isFile() && st.mtimeMs < cutoff) unlinkSync(full);
+        } catch {}
+      }
+    } catch {}
+  }
 }
 
 function expandLocalPath(raw: string): string {

@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -33,7 +33,15 @@ export const NOTIFY_STATE_PATH = join(KEEL_DATA_DIR, 'notify-state.json');
 export const USAGE_DB_PATH = join(KEEL_DATA_DIR, 'usage.sqlite');
 export const CUSTOM_CSS_PATH = join(KEEL_DATA_DIR, 'custom.css');
 export const CUSTOM_I18N_PATH = join(KEEL_DATA_DIR, 'custom-i18n.json');
-export const PASTE_ATTACHMENT_DIR = join(KEEL_DATA_DIR, 'paste-attachments');
+export const LEGACY_PASTE_ATTACHMENT_DIR = join(KEEL_DATA_DIR, 'paste-attachments');
+// 粘贴附件供会话 Agent 通过 read_file 直接读取，必须避开 ~/.gemini/antigravity/ 受保护系统目录
+function resolvePasteAttachmentDir(): string {
+  if (process.env.AGY_KEEL_PASTE_DIR) return process.env.AGY_KEEL_PASTE_DIR;
+  const uid = typeof process.getuid === 'function' ? process.getuid() : null;
+  const sub = process.platform === 'linux' && uid !== null ? `agy-keel-paste-${uid}` : 'agy-keel-paste';
+  return join(tmpdir(), sub);
+}
+export const PASTE_ATTACHMENT_DIR = resolvePasteAttachmentDir();
 export const ACTION_LOG_PATH = join(KEEL_DATA_DIR, 'actions.log');
 export const CDP_BOOTSTRAP_STATE_PATH = join(KEEL_DATA_DIR, 'cdp-bootstrap.json');
 

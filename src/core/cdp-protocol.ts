@@ -1,5 +1,20 @@
 import { existsSync, readFileSync } from 'node:fs';
+import { request as httpRequest } from 'node:http';
 import { resolveDevToolsPortFile } from './paths.ts';
+
+export type CdpProbeFailureReason = 'no_port' | 'refused' | 'timeout' | 'http_error' | 'network_error';
+
+export interface CdpProbeResult {
+  reachable: boolean;
+  targets: CdpTarget[];
+  reason?: CdpProbeFailureReason;
+}
+
+export interface CdpReachabilityState {
+  lastReachable: boolean | null;
+  lastGoodPort: number | null;
+  consecutiveTransientFails: number;
+}
 
 export interface CdpTarget {
   id: string;
@@ -179,26 +194,96 @@ export function humanizePageTarget(target: { title?: string; url?: string } = {}
   return cleaned ? cleaned.slice(0, 48) : 'Antigravity 主窗口';
 }
 
-export async function probeCdpTargets(
-  port: number | null,
-  timeoutMs = 2000
-): Promise<{ reachable: boolean; targets: CdpTarget[] }> {
-  if (!port) return { reachable: false, targets: [] };
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: controller.signal });
-    if (!res.ok) return { reachable: false, targets: [] };
-    const items = await res.json();
-    return { reachable: true, targets: Array.isArray(items) ? (items as CdpTarget[]) : [] };
-  } catch {
-    return { reachable: false, targets: [] };
-  } finally {
-    clearTimeout(timer);
-  }
+function probeCdpTargetsOnce(port: number, timeoutMs: number): Promise<CdpProbeResult> {
+  return new Promise<CdpProbeResult>((resolve) => {
+    let settled = false;
+    const finish = (out: CdpProbeResult) => {
+      if (settled) return;
+      settled = true;
+      resolve(out);
+    };
+    const req = httpRequest(
+      {
+        hostname: '127.0.0.1',
+        port,
+        path: '/json/list',
+        method: 'GET',
+        agent: false,
+        headers: { Connection: 'close' }
+      },
+      (res) => {
+        const status = res.statusCode || 0;
+        const chunks: Buffer[] = [];
+        res.on('data', chunk => { chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)); });
+        res.on('end', () => {
+          if (status < 200 || status >= 300) {
+            finish({ reachable: false, targets: [], reason: 'http_error' });
+            return;
+          }
+          try {
+            const items = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+            finish({ reachable: true, targets: Array.isArray(items) ? (items as CdpTarget[]) : [] });
+          } catch {
+            finish({ reachable: false, targets: [], reason: 'http_error' });
+          }
+        });
+        res.on('error', () => finish({ reachable: false, targets: [], reason: 'network_error' }));
+      }
+    );
+    req.setTimeout(timeoutMs, () => {
+      req.destroy();
+      finish({ reachable: false, targets: [], reason: 'timeout' });
+    });
+    req.on('error', (err: NodeJS.ErrnoException) => {
+      finish({ reachable: false, targets: [], reason: err?.code === 'ECONNREFUSED' ? 'refused' : 'network_error' });
+    });
+    req.end();
+  });
 }
 
-export async function listCdpTargets(port: number | null, timeoutMs = 2000): Promise<CdpTarget[]> {
+export async function probeCdpTargets(
+  port: number | null,
+  timeoutMs = 3500
+): Promise<CdpProbeResult> {
+  if (!port) return { reachable: false, targets: [], reason: 'no_port' };
+  const first = await probeCdpTargetsOnce(port, timeoutMs);
+  if (first.reachable || first.reason !== 'network_error') return first;
+  await new Promise(r => setTimeout(r, 80));
+  return probeCdpTargetsOnce(port, timeoutMs);
+}
+
+export function applyCdpProbeResult(
+  state: CdpReachabilityState,
+  port: number | null,
+  result: CdpProbeResult,
+  transientThreshold = 3
+): { changed: boolean; reachable: boolean } {
+  const prev = state.lastReachable;
+  if (!port) {
+    state.consecutiveTransientFails = 0;
+    state.lastReachable = false;
+    return { changed: prev !== false, reachable: false };
+  }
+  if (result.reachable) {
+    state.consecutiveTransientFails = 0;
+    state.lastGoodPort = port;
+    state.lastReachable = true;
+    return { changed: prev !== true, reachable: true };
+  }
+  const hadGoodOnSamePort = prev === true && state.lastGoodPort === port;
+  const isTransient = result.reason === 'timeout' || result.reason === 'network_error' || result.reason === 'http_error';
+  if (hadGoodOnSamePort && isTransient) {
+    state.consecutiveTransientFails += 1;
+    if (state.consecutiveTransientFails < Math.max(1, transientThreshold)) {
+      return { changed: false, reachable: true };
+    }
+  }
+  state.consecutiveTransientFails = 0;
+  state.lastReachable = false;
+  return { changed: prev !== false, reachable: false };
+}
+
+export async function listCdpTargets(port: number | null, timeoutMs = 3500): Promise<CdpTarget[]> {
   const probed = await probeCdpTargets(port, timeoutMs);
   return probed.targets;
 }

@@ -148,14 +148,38 @@ export function buildRequestSig(
   return `${model}|${idx}|${tsBucket}|${inputTokens}|${cacheReadTokens}|${outputTokens}|${ttftMs ?? -1}|${streamingMs ?? -1}`;
 }
 
-export function reconcileRequestDuplicates(db: SqliteDb): void {
+export function reconcileRequestDuplicates(
+  db: SqliteDb,
+  touchedSigs?: ReadonlySet<string> | readonly string[]
+): void {
   try {
-    db.exec(`
-      UPDATE requests SET is_duplicate = 0 WHERE is_duplicate != 0;
-      UPDATE requests SET is_duplicate = 1
-      WHERE sig != '' AND rowid NOT IN (
-        SELECT MIN(rowid) FROM requests WHERE sig != '' GROUP BY sig
+    if (touchedSigs) {
+      const list = Array.isArray(touchedSigs) ? touchedSigs : [...touchedSigs];
+      if (!list.length) return;
+      const keepStmt = db.prepare('SELECT MIN(rowid) AS keepId FROM requests WHERE sig = ?');
+      const updStmt = db.prepare(
+        'UPDATE requests SET is_duplicate = CASE WHEN rowid = ? THEN 0 ELSE 1 END WHERE sig = ? AND is_duplicate != (CASE WHEN rowid = ? THEN 0 ELSE 1 END)'
       );
+      db.exec('BEGIN');
+      try {
+        for (const sig of list) {
+          if (!sig) continue;
+          const row = keepStmt.get(sig);
+          const keepId = row?.keepId;
+          if (keepId !== null && keepId !== undefined) updStmt.run(keepId as SqlParam, sig, keepId as SqlParam);
+        }
+        db.exec('COMMIT');
+      } catch (err) {
+        try { db.exec('ROLLBACK'); } catch {}
+        throw err;
+      }
+      return;
+    }
+    db.exec(`
+      UPDATE requests SET is_duplicate = 0
+      WHERE is_duplicate != 0 AND (sig = '' OR rowid IN (SELECT MIN(rowid) FROM requests WHERE sig != '' GROUP BY sig));
+      UPDATE requests SET is_duplicate = 1
+      WHERE is_duplicate = 0 AND sig != '' AND rowid NOT IN (SELECT MIN(rowid) FROM requests WHERE sig != '' GROUP BY sig);
     `);
   } catch {}
 }

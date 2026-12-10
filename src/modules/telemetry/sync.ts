@@ -72,7 +72,8 @@ export function syncSingleDbFile(
   ctx: TelemetryRuntimeContext,
   filePath: string,
   source: string,
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  touchedSigs?: Set<string>
 ): number {
   const store = ctx.ensureOpen();
   if (!store || !DatabaseSync || !existsSync(filePath)) return 0;
@@ -88,7 +89,7 @@ export function syncSingleDbFile(
 
   try {
     srcDb = new DatabaseSync(filePath, { readOnly: true });
-    srcDb.exec('PRAGMA query_only=ON; PRAGMA busy_timeout=250; PRAGMA cache_size=-256; PRAGMA mmap_size=0;');
+    srcDb.exec('PRAGMA query_only=ON; PRAGMA busy_timeout=50; PRAGMA cache_size=-256; PRAGMA mmap_size=0;');
 
     if (lastIdx >= 0) {
       const meta = srcDb.prepare('SELECT MAX(idx) AS maxIdx FROM gen_metadata').get();
@@ -255,6 +256,7 @@ export function syncSingleDbFile(
       const rowId = `${source}:${convId}:${rowIdx}`;
       const modelName = g.modelName || 'Unknown';
       const sig = buildRequestSig(modelName, rowIdx, tsMs, g.inputTokens, g.cacheReadTokens, g.outputTokens, g.ttftMs, g.streamingMs);
+      if (sig && touchedSigs) touchedSigs.add(sig);
       const isDup = sig && existingDupSigs.has(sig) ? 1 : 0;
       rowsToWrite.push([
         rowId,
@@ -341,6 +343,8 @@ export function listCandidateDbFiles(
   return candidates;
 }
 
+let lastWalCheckpointAtMs = 0;
+
 export function syncAll(
   ctx: TelemetryRuntimeContext,
   { maxFilesPerScan = 300, offset = 0, nowMs = Date.now() } = {}
@@ -351,12 +355,14 @@ export function syncAll(
   const slice = candidates.slice(offset, offset + maxFilesPerScan);
   let scanned = 0;
   let inserted = 0;
+  const touchedSigs = new Set<string>();
   for (const c of slice) {
     scanned++;
-    inserted += syncSingleDbFile(ctx, c.full, c.source, nowMs);
+    inserted += syncSingleDbFile(ctx, c.full, c.source, nowMs, touchedSigs);
   }
-  if (inserted > 0) {
-    reconcileRequestDuplicates(store);
+  if (touchedSigs.size > 0) reconcileRequestDuplicates(store, touchedSigs);
+  if (inserted >= 200 || (inserted > 0 && nowMs - lastWalCheckpointAtMs >= 5 * 60_000)) {
+    lastWalCheckpointAtMs = nowMs;
     try { store.exec('PRAGMA wal_checkpoint(PASSIVE);'); } catch {}
   }
   try { store.exec('PRAGMA shrink_memory;'); } catch {}
