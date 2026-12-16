@@ -15,7 +15,7 @@ if (cpRt.api) {
   const findActiveConversationId = (): string => {
     const m = /\/c\/([a-zA-Z0-9_-]{6,64})/.exec(location.pathname || '')
       || location.href.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
-    return m ? (m[1] || m[0]) : '';
+    return (m ? (m[1] || m[0]) : '') || api.spotlightBridge?.getCurrentId?.() || '';
   };
 
   const findInlineToolbarAnchor = (): { parent: HTMLElement; after: HTMLElement } | null => {
@@ -140,21 +140,21 @@ if (cpRt.api) {
       const pctStr = pct % 1 === 0 ? `${pct}%` : `${pct.toFixed(1)}%`;
       const color = comp.indicatorTone === 'muted' ? 'currentColor' : pct >= 90 ? '#d92d20' : pct >= 75 ? '#d97706' : 'var(--foreground,#374151)';
       const dash = `${((Math.min(100, Math.max(0, pct)) / 100) * 37.7).toFixed(1)} 37.7`;
-      parts.push(`<button type="button" class="keel-ci-btn" data-keel-trigger="context" title="上下文窗口 ${pctStr}，点击查看上下文构成拆解"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-opacity=".22" stroke-width="1.9"/><circle cx="8" cy="8" r="6" fill="none" stroke="${color}" stroke-width="1.9" stroke-linecap="round" stroke-dasharray="${dash}" transform="rotate(-90 8 8)"/></svg>${comp.compactIcons ? '' : `<span class="keel-ci-lbl">${pctStr}</span>`}</button>`);
+      parts.push(`<button type="button" class="keel-ci-btn no-focus-ring" data-keel-trigger="context" title="上下文窗口 ${pctStr}，点击查看上下文构成拆解"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-opacity=".22" stroke-width="1.9"/><circle cx="8" cy="8" r="6" fill="none" stroke="${color}" stroke-width="1.9" stroke-linecap="round" stroke-dasharray="${dash}" transform="rotate(-90 8 8)"/></svg>${comp.compactIcons ? '' : `<span class="keel-ci-lbl">${pctStr}</span>`}</button>`);
     }
     const speedVal = (typeof t.latestTps === 'number' && t.latestTps > 0) ? t.latestTps : t.avgTps;
     if (comp.speedStats && typeof speedVal === 'number' && speedVal > 0) {
       const spdText = `${speedVal.toFixed(1)} tok/s`;
-      const cls = comp.indicatorTone === 'muted' || speedVal < 40 ? 'keel-ci-btn keel-ci-speed is-mid' : 'keel-ci-btn keel-ci-speed';
+      const cls = comp.indicatorTone === 'muted' || speedVal < 40 ? 'keel-ci-btn no-focus-ring keel-ci-speed is-mid' : 'keel-ci-btn no-focus-ring keel-ci-speed';
       parts.push(`<button type="button" class="${cls}" data-keel-trigger="stats" title="生成速度 ${spdText}，点击查看会话统计与吞吐趋势"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 12 16 8"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/></svg>${comp.compactIcons ? '' : `<span class="keel-ci-lbl">${spdText}</span>`}</button>`);
     }
     if (comp.quotaRing && quota?.available) {
-      parts.push(`<button type="button" class="keel-ci-btn" data-keel-trigger="stats" title="账号额度余量">${renderDualQuotaRingSvg(quota.fiveHourRemaining, quota.weeklyRemaining)}${comp.compactIcons ? '' : `<span class="keel-ci-lbl">${quota.fiveHourRemaining ?? quota.weeklyRemaining ?? '-'}%</span>`}</button>`);
+      parts.push(`<button type="button" class="keel-ci-btn no-focus-ring" data-keel-trigger="stats" title="账号额度余量">${renderDualQuotaRingSvg(quota.fiveHourRemaining, quota.weeklyRemaining)}${comp.compactIcons ? '' : `<span class="keel-ci-lbl">${quota.fiveHourRemaining ?? quota.weeklyRemaining ?? '-'}%</span>`}</button>`);
     }
     if (comp.codexQuotaRing && quota?.codex?.available) {
       const c5 = quota.codex.fiveHourRemaining ?? null;
       const cw = quota.codex.weeklyRemaining ?? null;
-      parts.push(`<button type="button" class="keel-ci-btn" data-keel-trigger="stats" title="本地 Codex 额度（5h ${c5 ?? '-'}% · 周 ${cw ?? '-'}%）">${renderDualQuotaRingSvg(c5, cw)}${comp.compactIcons ? '' : `<span class="keel-ci-lbl">Codex ${c5 ?? cw ?? '-'}%</span>`}</button>`);
+      parts.push(`<button type="button" class="keel-ci-btn no-focus-ring" data-keel-trigger="stats" title="本地 Codex 额度（5h ${c5 ?? '-'}% · 周 ${cw ?? '-'}%）">${renderDualQuotaRingSvg(c5, cw)}${comp.compactIcons ? '' : `<span class="keel-ci-lbl">Codex ${c5 ?? cw ?? '-'}%</span>`}</button>`);
     }
     if (!parts.length) { chip.remove(); return; }
     const nextHtml = parts.join('');

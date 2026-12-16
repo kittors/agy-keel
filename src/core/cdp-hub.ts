@@ -140,35 +140,42 @@ export function createSharedCdpHub({
     if (!available) return { ok: false, reason: 'cdp_unavailable', port: null, reclaimedMb: 0, results: [] };
     const chosen = (targetId
       ? targets.filter(t => t.id === targetId)
-      : targets.filter(t => t.webSocketDebuggerUrl && !String(t.url || '').startsWith('data:'))
-    ).slice(0, 12);
+      : targets.filter(t => t.webSocketDebuggerUrl && t.type === 'page' && classifyPageTarget(t) !== 'keel-panel' && !String(t.url || '').startsWith('data:'))
+    ).slice(0, 6);
 
-    const results: Array<Record<string, unknown>> = await Promise.all(chosen.map(async target => {
-      if (!target.webSocketDebuggerUrl) return { id: target.id, title: String(target.title || ''), reclaimedMb: 0 };
+    const results: Array<Record<string, unknown>> = [];
+    for (let i = 0; i < chosen.length; i++) {
+      const target = chosen[i];
+      if (!target.webSocketDebuggerUrl) { results.push({ id: target.id, title: String(target.title || ''), reclaimedMb: 0 }); continue; }
+      if (i > 0) await new Promise(r => setTimeout(r, 140));
       try {
-        return await withCdpSession(target.webSocketDebuggerUrl, async ({ send }) => {
-          await send('Performance.enable');
-          const beforeList = (await send<{ metrics?: Array<{ name: string; value: number }> }>('Performance.getMetrics'))?.metrics || [];
-          const beforeMb = toMb(beforeList.find(m => m.name === 'JSHeapUsedSize')?.value);
-          await send('HeapProfiler.enable');
-          await send('HeapProfiler.collectGarbage');
-          await send('Memory.forciblyPurgeMemory').catch(() => {});
-          await send('HeapProfiler.disable').catch(() => {});
-          const afterList = (await send<{ metrics?: Array<{ name: string; value: number }> }>('Performance.getMetrics'))?.metrics || [];
-          const afterMb = toMb(afterList.find(m => m.name === 'JSHeapUsedSize')?.value);
-          return {
-            id: target.id,
-            title: String(target.title || ''),
-            kind: classifyPageTarget(target),
-            beforeMb,
-            afterMb,
-            reclaimedMb: Number(Math.max(0, beforeMb - afterMb).toFixed(1))
-          };
+        const one = await withCdpSession(target.webSocketDebuggerUrl, async ({ send }) => {
+          try {
+            await send('Performance.enable');
+            const beforeList = (await send<{ metrics?: Array<{ name: string; value: number }> }>('Performance.getMetrics'))?.metrics || [];
+            const beforeMb = toMb(beforeList.find(m => m.name === 'JSHeapUsedSize')?.value);
+            await send('HeapProfiler.enable');
+            await send('HeapProfiler.collectGarbage');
+            await send('HeapProfiler.disable').catch(() => {});
+            const afterList = (await send<{ metrics?: Array<{ name: string; value: number }> }>('Performance.getMetrics'))?.metrics || [];
+            const afterMb = toMb(afterList.find(m => m.name === 'JSHeapUsedSize')?.value);
+            return {
+              id: target.id,
+              title: String(target.title || ''),
+              kind: classifyPageTarget(target),
+              beforeMb,
+              afterMb,
+              reclaimedMb: Number(Math.max(0, beforeMb - afterMb).toFixed(1))
+            };
+          } finally {
+            await send('Performance.disable').catch(() => {});
+          }
         }, 1800);
+        results.push(one);
       } catch (err) {
-        return { id: target.id, title: String(target.title || ''), error: err instanceof Error ? err.message : String(err) };
+        results.push({ id: target.id, title: String(target.title || ''), error: err instanceof Error ? err.message : String(err) });
       }
-    }));
+    }
 
     const reclaimedMb = Number(results.reduce((sum, r) => sum + (Number(r.reclaimedMb) || 0), 0).toFixed(1));
     return { ok: true, port, reclaimedMb, pagesProcessed: results.length, results };
@@ -334,7 +341,7 @@ export function createSharedCdpHub({
     closeWebviewTarget: async ({ targetId }: { targetId?: string | null } = {}) => { const p = await listPages(); return p.available ? closeWebviewFromList(p.port, p.targets, targetId) : { ok: false, error: '未连接调试通道' }; },
     closeIdleExternalWebviews: async (opts: { includeLocalPreviews?: boolean } = {}) => { const p = await listPages(); return p.available ? closeIdleExternalFromList(p.port, p.targets, opts) : { ok: false, closedCount: 0, closedTitles: [] as string[], error: '未连接调试通道' }; },
     reloadHubPages: async () => { const p = await listPages(); return p.available ? reloadHubPagesFromList(p.port, p.targets) : { ok: false, reloadedCount: 0, titles: [] as string[], error: '未连接调试通道' }; },
-    runSilentMemoryPurge: async (opts: { includeLocalPreviews?: boolean } = {}) => { const p = await listPages(); return p.available ? runSilentMemoryPurgeOnCdp(p.port, p.targets, opts) : { ok: false, purgedWebviews: 0, purgedTitles: [] as string[], sweptTargets: 0, jsReclaimedMb: 0, nodesReclaimed: 0, error: '未连接调试通道' }; },
+    runSilentMemoryPurge: async (opts: { includeLocalPreviews?: boolean; swapUsedMb?: number } = {}) => { const p = await listPages(); return p.available ? runSilentMemoryPurgeOnCdp(p.port, p.targets, opts) : { ok: false, purgedWebviews: 0, purgedTitles: [] as string[], sweptTargets: 0, jsReclaimedMb: 0, nodesReclaimed: 0, skippedFullGcForSwap: false, error: '未连接调试通道' }; },
     dedupeZombieWebviews: async () => { const p = await listPages(); return p.available ? dedupeZombieWebviewsOnCdp(p.port, p.targets) : { ok: false, closedCount: 0, closedTitles: [] as string[] }; },
     inspectClosableWebviews: async () => { const p = await listPages(); return p.available ? summarizeClosableWebviews(p.targets) : { count: 0, duplicate_count: 0, external_count: 0, local_count: 0, titles: [] as string[] }; },
     syncClientBundle,

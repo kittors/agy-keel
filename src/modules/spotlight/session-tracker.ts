@@ -382,6 +382,11 @@ export function createSessionTracker({
     acknowledgeCompleted(id: string) {
       if (id) completedRecords.delete(id);
     },
+    acknowledgeAllCompleted(): number {
+      const n = completedRecords.size;
+      completedRecords.clear();
+      return n;
+    },
     clearCache() {
       transcriptCache.clear();
       prevActiveSessions.clear();

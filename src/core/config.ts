@@ -18,7 +18,8 @@ import {
   SPOTLIGHT_STYLES,
   TOKEN_UNITS,
   TRANSLATE_MODES,
-  applyMemoryPreset
+  applyMemoryPreset,
+  shouldEnableZhI18n
 } from './config-defaults.ts';
 import { CONFIG_PATH, KEEL_DATA_DIR } from './paths.ts';
 
@@ -36,7 +37,8 @@ export {
   OVERVIEW_RANGES,
   SPOTLIGHT_STYLES,
   TOKEN_UNITS,
-  applyMemoryPreset
+  applyMemoryPreset,
+  shouldEnableZhI18n
 };
 
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
@@ -77,6 +79,7 @@ export function normalizeConfig(raw: unknown = {}): KeelConfig {
     : DEFAULT_CONFIG.ux.userBubbleColor;
 
   return {
+    schemaVersion: CONFIG_SCHEMA_VERSION,
     modules: {
       memoryGuard: asBool(m.memoryGuard, DEFAULT_CONFIG.modules.memoryGuard),
       spotlight: asBool(m.spotlight, DEFAULT_CONFIG.modules.spotlight),
@@ -152,6 +155,8 @@ export function normalizeConfig(raw: unknown = {}): KeelConfig {
       taskbarUnreadBadge: asBool(ux.taskbarUnreadBadge, DEFAULT_CONFIG.ux.taskbarUnreadBadge),
       keepTurnOutline: asBool(ux.keepTurnOutline, DEFAULT_CONFIG.ux.keepTurnOutline),
       keepOverviewOpen: asBool(ux.keepOverviewOpen, DEFAULT_CONFIG.ux.keepOverviewOpen),
+      overviewTaskProgress: asBool(ux.overviewTaskProgress, DEFAULT_CONFIG.ux.overviewTaskProgress),
+      sidebarQuotaRing: asBool(ux.sidebarQuotaRing, DEFAULT_CONFIG.ux.sidebarQuotaRing),
       pinOverviewNarrow: asBool(ux.pinOverviewNarrow, DEFAULT_CONFIG.ux.pinOverviewNarrow),
       sidebarProjectLimit: asEnum(Number(ux.sidebarProjectLimit ?? 0), [0, 1, 2, 3, 4, 5, 10, -1], 0),
       responseBranch: asBool(ux.responseBranch, DEFAULT_CONFIG.ux.responseBranch),
@@ -266,11 +271,41 @@ export function createConfigStore(
   let current: KeelConfig | null = null;
   const listeners = new Set<(cfg: KeelConfig) => void>();
 
+  function migrateLegacyDiskConfig(raw: unknown): { config: KeelConfig; migrated: boolean } {
+    const src = asRecord(raw);
+    const prevVer = typeof src.schemaVersion === 'number' && Number.isInteger(src.schemaVersion) ? src.schemaVersion : 1;
+    const normalized = normalizeConfig(src);
+    if (prevVer >= CONFIG_SCHEMA_VERSION) {
+      return { config: normalized, migrated: false };
+    }
+    // v1 -> v2 一次性平滑升级：早期默认关闭或历史残留关闭的核心模块自动开启，之后严格尊重用户手动关闭
+    const upgraded: KeelConfig = {
+      ...normalized,
+      schemaVersion: CONFIG_SCHEMA_VERSION,
+      modules: {
+        memoryGuard: true,
+        spotlight: true,
+        telemetry: true,
+        composerIndicators: true,
+        workspaceUx: true,
+        i18n: true
+      }
+    };
+    return { config: upgraded, migrated: true };
+  }
+
   function load(): KeelConfig {
     try {
       if (existsSync(configPath)) {
         const parsed = JSON.parse(readFileSync(configPath, 'utf8'));
-        current = normalizeConfig(parsed);
+        const { config, migrated } = migrateLegacyDiskConfig(parsed);
+        current = config;
+        if (migrated) {
+          try {
+            mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+            atomicWriteJson(configPath, current);
+          } catch {}
+        }
         return current;
       }
     } catch {}

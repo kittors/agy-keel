@@ -185,5 +185,23 @@ export async function handleMemoryAndSpotlightRoutes(ctx: RouteContext): Promise
     return true;
   }
 
+  if (method === 'POST' && url.pathname === '/api/spotlight/ack-all') {
+    const cleared = ctx.getSpotlight()?.acknowledgeAllCompleted() || 0;
+    sendJson(res, 200, { ok: true, cleared });
+    return true;
+  }
+
+  if (method === 'GET' && url.pathname === '/api/spotlight/progress') {
+    const id = (url.searchParams.get('id') || '').trim();
+    const spMod = ctx.getSpotlight();
+    const progress = spMod && id ? spMod.getTaskProgress(id) : null;
+    if (!progress) {
+      sendJson(res, 404, { ok: false, error: 'Conversation progress unavailable' });
+      return true;
+    }
+    sendJson(res, 200, progress);
+    return true;
+  }
+
   return false;
 }

@@ -49,7 +49,7 @@ export function renderFoundationComponentsCss(): string {
     transition: opacity 40ms var(--sn-ease-out) 0ms, transform 60ms var(--sn-ease-out) 0ms;
   }
   .sn-btn.sn-busy .mg-busy-layer, .sn-btn.sn-ok .mg-ok-layer {
-    opacity: 1; transform: none;
+    opacity: 1; transform: translate3d(0, 0, 0); will-change: opacity, transform;
     transition: opacity 95ms var(--sn-ease-out) 35ms, transform 140ms var(--sn-ease-out-strong) 35ms;
   }
   .sn-btn.sn-ok .mg-ok-layer .sn-ic { transform: scale(1); }
@@ -59,22 +59,22 @@ export function renderFoundationComponentsCss(): string {
   @keyframes sn-spin-ic { to { transform: rotate(1turn); } }
   .is-spinning .sn-ic { animation: sn-spin-ic 760ms var(--sn-ease-in-out) infinite; }
 
-  .sn-ld { --sn-ld-size: 16px; position: relative; display: inline-grid; place-items: center; width: var(--sn-ld-size); height: var(--sn-ld-size); color: currentColor; flex: none; vertical-align: middle; }
+  .sn-ld { --sn-ld-size: 16px; position: relative; display: inline-grid; place-items: center; width: var(--sn-ld-size); height: var(--sn-ld-size); color: currentColor; flex: none; vertical-align: middle; contain: layout style paint; }
   .sn-ld.sn-xs { --sn-ld-size: 14px; }
   .sn-ld.sn-sm { --sn-ld-size: 16px; }
   .sn-ld-matrix { grid-template-columns: repeat(3, 1fr); gap: 2px; padding: 1px; }
-  .sn-ld-matrix > i { display: block; width: 100%; height: 100%; border-radius: 50%; background: currentColor; animation: sn-ld-mat 1.1s var(--sn-ease-in-out) infinite; }
+  .sn-ld-matrix > i { display: block; width: 100%; height: 100%; border-radius: 50%; background: currentColor; will-change: transform, opacity; animation: sn-ld-mat 1.1s var(--sn-ease-in-out) infinite; }
   .sn-ld-matrix > i:nth-child(1) { animation-delay: 0s; }
   .sn-ld-matrix > i:nth-child(2), .sn-ld-matrix > i:nth-child(4) { animation-delay: .11s; }
   .sn-ld-matrix > i:nth-child(3), .sn-ld-matrix > i:nth-child(5), .sn-ld-matrix > i:nth-child(7) { animation-delay: .22s; }
   .sn-ld-matrix > i:nth-child(6), .sn-ld-matrix > i:nth-child(8) { animation-delay: .33s; }
   .sn-ld-matrix > i:nth-child(9) { animation-delay: .44s; }
   @keyframes sn-ld-mat { 0%, 100% { transform: scale(.4); opacity: .24; } 38% { transform: scale(1); opacity: 1; } }
-  .sn-ld-arc > svg { width: 100%; height: 100%; animation: sn-spin-ld 1.3s linear infinite; }
-  .sn-ld-arc .sn-ld-tr { fill: none; stroke: currentColor; stroke-width: 2.2; opacity: .18; }
-  .sn-ld-arc .sn-ld-hd { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-dasharray: 4 60; animation: sn-ld-arc 1.3s var(--sn-ease-in-out) infinite; }
-  @keyframes sn-ld-arc { 0% { stroke-dasharray: 4 60; stroke-dashoffset: 0; } 50% { stroke-dasharray: 38 60; stroke-dashoffset: -14; } 100% { stroke-dasharray: 4 60; stroke-dashoffset: -56; } }
-  @keyframes sn-spin-ld { to { transform: rotate(1turn); } }
+  .sn-ld-arc > svg { width: 100%; height: 100%; transform-origin: center; will-change: transform; transform: translateZ(0); animation: sn-spin-ld 760ms linear infinite; }
+  .sn-ld-arc .sn-ld-tr { fill: none; stroke: currentColor; stroke-width: 2.2; opacity: .2; }
+  .sn-ld-arc .sn-ld-hd { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-dasharray: 20 40; }
+  @keyframes sn-spin-ld { from { transform: rotate(0deg) translateZ(0); } to { transform: rotate(360deg) translateZ(0); } }
+  .sn-btn:not(.sn-busy) .sn-ld > svg, .sn-btn:not(.sn-busy) .sn-ld > i { animation-play-state: paused; }
 
   .sn-seg {
     position: relative; display: inline-flex; align-items: center;

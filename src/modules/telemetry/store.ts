@@ -1,5 +1,13 @@
 import { maybeTrimHeap } from '../../core/heap-trim.ts';
-import { ANTIGRAVITY_DIR, CLI_CONVERSATIONS_DIR, CONVERSATIONS_DIR, USAGE_DB_PATH } from '../../core/paths.ts';
+import {
+  ANTIGRAVITY_DIR,
+  CLI_CONVERSATIONS_DIR,
+  CONVERSATIONS_DIR,
+  discoverExternalConversationDirs,
+  HOME_DIR,
+  USAGE_DB_PATH,
+  type ExternalConversationDir
+} from '../../core/paths.ts';
 import type { AccountDirectory } from './accounts.ts';
 import { loadAccountDirectory } from './accounts.ts';
 import type { ModelPricingRate } from './decoder.ts';
@@ -21,6 +29,7 @@ export interface TelemetryStoreOptions {
   usageDbPath?: string;
   conversationsDir?: string;
   cliConversationsDir?: string;
+  extraConversationDirs?: ExternalConversationDir[] | null;
   appDataDir?: string;
 }
 
@@ -49,8 +58,21 @@ export function createTelemetryStore({
   usageDbPath = USAGE_DB_PATH,
   conversationsDir = CONVERSATIONS_DIR,
   cliConversationsDir = CLI_CONVERSATIONS_DIR,
+  extraConversationDirs,
   appDataDir = ANTIGRAVITY_DIR
 }: TelemetryStoreOptions = {}): TelemetryStore {
+  const autoDiscoverExternal = extraConversationDirs === undefined && conversationsDir === CONVERSATIONS_DIR;
+  let cachedExternalDirs: ExternalConversationDir[] = Array.isArray(extraConversationDirs) ? extraConversationDirs : [];
+  let externalScannedAt = 0;
+  function getExtraConversationDirs(): ExternalConversationDir[] {
+    if (!autoDiscoverExternal) return cachedExternalDirs;
+    const now = Date.now();
+    if (now - externalScannedAt > 120_000 || externalScannedAt === 0) {
+      cachedExternalDirs = discoverExternalConversationDirs(HOME_DIR, [conversationsDir, cliConversationsDir]);
+      externalScannedAt = now;
+    }
+    return cachedExternalDirs;
+  }
   let db: SqliteDb | null = null;
   let rates: ModelPricingRate[] = loadPricingRates(appDataDir);
   let ratesLoadedAt = Date.now();
@@ -91,6 +113,7 @@ export function createTelemetryStore({
     refreshAccountDirIfNeeded,
     conversationsDir,
     cliConversationsDir,
+    getExtraConversationDirs,
     appDataDir,
     stepStatsCache,
     getLastSyncMs: () => lastSyncMs,

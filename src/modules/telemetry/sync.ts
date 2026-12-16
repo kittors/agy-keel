@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import type { ExternalConversationDir } from '../../core/paths.ts';
 import type { AccountDirectory } from './accounts.ts';
 import { resolveAccountAt } from './accounts.ts';
 import type { DecodedGenerationRow, ModelPricingRate } from './decoder.ts';
@@ -22,6 +23,7 @@ export interface TelemetryRuntimeContext {
   refreshAccountDirIfNeeded(nowMs?: number): AccountDirectory;
   conversationsDir: string;
   cliConversationsDir: string;
+  getExtraConversationDirs?: () => ExternalConversationDir[];
   appDataDir: string;
   stepStatsCache: Map<string, StepStatsCacheEntry>;
   getLastSyncMs(): number;
@@ -315,7 +317,8 @@ export function syncSingleDbFile(
 
 export function listCandidateDbFiles(
   conversationsDir: string,
-  cliConversationsDir: string
+  cliConversationsDir: string,
+  extraDirs: readonly ExternalConversationDir[] = []
 ): Array<{ full: string; source: string; mtimeMs: number }> {
   const candidates: Array<{ full: string; source: string; mtimeMs: number }> = [];
   const collectDir = (dir: string, source: string): void => {
@@ -339,6 +342,7 @@ export function listCandidateDbFiles(
   };
   collectDir(conversationsDir, 'desktop');
   collectDir(cliConversationsDir, 'cli');
+  for (const ext of extraDirs) collectDir(ext.dir, ext.source);
   candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
   return candidates;
 }
@@ -351,7 +355,8 @@ export function syncAll(
 ): SyncAllResult {
   const store = ctx.ensureOpen();
   if (!store) return { scanned: 0, inserted: 0, total: 0, remaining: 0, available: false };
-  const candidates = listCandidateDbFiles(ctx.conversationsDir, ctx.cliConversationsDir);
+  const extraDirs = ctx.getExtraConversationDirs ? ctx.getExtraConversationDirs() : [];
+  const candidates = listCandidateDbFiles(ctx.conversationsDir, ctx.cliConversationsDir, extraDirs);
   const slice = candidates.slice(offset, offset + maxFilesPerScan);
   let scanned = 0;
   let inserted = 0;

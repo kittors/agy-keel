@@ -1,25 +1,28 @@
 import type { KeelClientState } from '../types.d.ts';
-import { hideDockPopover, removeDock, syncDock } from './dock.ts';
 import { spReadHostStoreActiveMap } from './host-store.ts';
 import { hideHoverCard, renderHoverCard, requestPriorityTelemetry } from './hover-card.ts';
-import { clearRow, resolveRowSession, upsertInlineTimer } from './row-sync.ts';
+import { clearRow, collectDockSessions, filterDockSessions, resolveRowSession, upsertInlineTimer } from './row-sync.ts';
 import { findNativeActivityIndicator, findSidebarRows, getRowConversationId, startTipSuppression } from './sidebar-dom.ts';
 import type { SpotlightSession } from './state.ts';
 import {
   SP_COMPLETED_TTL_MS,
   SP_DOCK_COLLAPSED_KEY,
+  SP_DOCK_FILTER_KEY,
   SP_EXT_ATTR,
   SP_STYLE_ID,
+  spAcknowledgeAllCompleted,
   spAcknowledgeCompleted,
   spExtractConversationId,
   spGetCfg,
   spGetCurrentConversationId,
   spLoadPersistedCompleted,
   spPersistCompleted,
-  spRt
+  spRt,
+  spSetDockCollapsed,
+  spSetDockFilter
 } from './state.ts';
 import { buildSpotlightStyles } from './styles.ts';
-import { spIsInteractiveEl, spSyncOpaqueSidebarBase } from './utils.ts';
+import { spCopyText, spFormatAgo, spFormatCompact, spFormatReadableProject, spIsInteractiveEl, spSyncOpaqueSidebarBase } from './utils.ts';
 
 if (spRt.api) {
   const api = spRt.api;
@@ -28,7 +31,7 @@ if (spRt.api) {
   const navigateToConversation = (id: string): void => {
     if (!id) return;
     if (spRt.completedSessions.has(id)) spAcknowledgeCompleted(id, Date.now());
-    hideDockPopover(true);
+    spRt.hideDockPopover(true);
     hideHoverCard();
     for (const link of document.querySelectorAll<HTMLAnchorElement>('a[href^="/c/"]')) {
       if (link.closest?.(`[${SP_EXT_ATTR}="${spRt.extId}"]`)) continue;
@@ -124,9 +127,17 @@ if (spRt.api) {
       upsertInlineTimer(row, session, nowMs, indicator?.el || null, cfg);
     }
 
-    syncDock(resolvedById, hostActiveMap, nowMs, cfg);
+    spRt.syncDock(resolvedById, hostActiveMap, nowMs, cfg);
+    spRt.syncFilter(resolvedById, hostActiveMap, nowMs, cfg);
     pruneMaps(nowMs, visibleIds);
 
+    if (spRt.hoveredRow && !spRt.hoveredRow.isConnected && spRt.hoveredSessionId) {
+      const escId = spRt.hoveredSessionId.replace(/["\\]/g, '\\$&');
+      const rebound = document.querySelector(`[data-conversation-id="${escId}"]:hover, a[href*="${escId}"]:hover`);
+      if (rebound && rebound.isConnected && !rebound.closest?.('.agy-sp-dock-popover')) {
+        spRt.hoveredRow = rebound;
+      }
+    }
     if (spRt.hoveredRow && spRt.hoveredRow.isConnected && spRt.hoveredSessionId) renderHoverCard(spRt.hoveredRow, spRt.hoveredSessionId);
     else if (spRt.hoveredRow && !spRt.hoveredRow.isConnected) hideHoverCard();
   };
@@ -191,8 +202,22 @@ if (spRt.api) {
 
   const onWindowFocus = (): void => { spSyncOpaqueSidebarBase(null, true); scheduleSync(); };
   const onColorSchemeChange = (): void => { spSyncOpaqueSidebarBase(null, true); scheduleSync(); };
-  const onScrollOrBlur = (): void => { if (spRt.hoveredRow) hideHoverCard(); hideDockPopover(true); };
-  const onKeyDown = (event: KeyboardEvent): void => { if (event?.key === 'Escape') { if (spRt.hoveredRow) hideHoverCard(); hideDockPopover(true); } };
+  const onBlurOrPointerDown = (): void => { if (spRt.hoveredRow) hideHoverCard(); spRt.hideDockPopover(true); };
+  const onAnyScroll = (event: Event): void => {
+    const tgt = event?.target;
+    const isDoc = tgt === window || tgt === document || tgt === document.documentElement || tgt === document.body;
+    if (spRt.hoveredRow) {
+      const scroller = tgt instanceof Element ? tgt : null;
+      if (isDoc || !scroller || scroller.contains(spRt.hoveredRow)) hideHoverCard();
+    }
+    if (spRt.dockPopover?.getAttribute('data-open') === 'true') {
+      const scroller = tgt instanceof Element ? tgt : null;
+      if (isDoc || (scroller && !spRt.dockPopover.contains(scroller) && (!spRt.dockEl || scroller.contains(spRt.dockEl)))) {
+        spRt.hideDockPopover(true);
+      }
+    }
+  };
+  const onKeyDown = (event: KeyboardEvent): void => { if (event?.key === 'Escape') { if (spRt.hoveredRow) hideHoverCard(); spRt.hideDockPopover(true); } };
 
   const ingestState = (state: KeelClientState): void => {
     const list = state?.spotlight?.sessions;
@@ -208,16 +233,24 @@ if (spRt.api) {
     init(_api, _boot, state) {
       spRt.destroyed = false;
       spLoadPersistedCompleted();
-      try { spRt.dockCollapsed = localStorage.getItem(SP_DOCK_COLLAPSED_KEY) === 'true'; } catch {}
+      try {
+        const savedCol = localStorage.getItem(SP_DOCK_COLLAPSED_KEY);
+        if (savedCol !== null) {
+          spRt.dockCollapsed = savedCol === 'true';
+          spRt.dockUserToggled = true;
+        }
+        const savedFilter = localStorage.getItem(SP_DOCK_FILTER_KEY);
+        if (savedFilter === 'todo' || savedFilter === 'running' || savedFilter === 'all') spRt.dockFilter = savedFilter;
+      } catch {}
       ingestState(state);
 
       document.addEventListener('pointerover', onPointerOver, true);
       document.addEventListener('pointerout', onPointerOut, true);
-      document.addEventListener('pointerdown', onScrollOrBlur, true);
+      document.addEventListener('pointerdown', onBlurOrPointerDown, true);
       document.addEventListener('click', onRowClick, true);
       document.addEventListener('keydown', onKeyDown, true);
-      window.addEventListener('scroll', onScrollOrBlur, true);
-      window.addEventListener('blur', onScrollOrBlur);
+      window.addEventListener('scroll', onAnyScroll, true);
+      window.addEventListener('blur', onBlurOrPointerDown);
       window.addEventListener('focus', onWindowFocus);
       window.addEventListener('popstate', onWindowFocus);
       try {
@@ -236,6 +269,22 @@ if (spRt.api) {
         syncAll();
       }, 1000);
 
+      api.spotlightBridge = {
+        rt: spRt,
+        getCfg: spGetCfg,
+        getCurrentId: spGetCurrentConversationId,
+        collectDockSessions,
+        filterDockSessions,
+        ackCompleted: spAcknowledgeCompleted,
+        ackAllCompleted: spAcknowledgeAllCompleted,
+        setCollapsed: spSetDockCollapsed,
+        setFilter: spSetDockFilter,
+        copyText: spCopyText,
+        formatAgo: spFormatAgo,
+        formatCompact: spFormatCompact,
+        formatProject: spFormatReadableProject,
+        scheduleSync
+      };
       syncAll();
     },
     onState(state) { ingestState(state); scheduleSync(); },
@@ -246,17 +295,19 @@ if (spRt.api) {
       if (spRt.hoverOpenTimer) { clearTimeout(spRt.hoverOpenTimer); spRt.hoverOpenTimer = null; }
       document.removeEventListener('pointerover', onPointerOver, true);
       document.removeEventListener('pointerout', onPointerOut, true);
-      document.removeEventListener('pointerdown', onScrollOrBlur, true);
+      document.removeEventListener('pointerdown', onBlurOrPointerDown, true);
       document.removeEventListener('click', onRowClick, true);
       document.removeEventListener('keydown', onKeyDown, true);
-      window.removeEventListener('scroll', onScrollOrBlur, true);
-      window.removeEventListener('blur', onScrollOrBlur);
+      window.removeEventListener('scroll', onAnyScroll, true);
+      window.removeEventListener('blur', onBlurOrPointerDown);
       window.removeEventListener('focus', onWindowFocus);
       window.removeEventListener('popstate', onWindowFocus);
       try { colorSchemeMql?.removeEventListener?.('change', onColorSchemeChange); } catch {}
       colorSchemeMql = null;
       hideHoverCard();
-      removeDock();
+      spRt.removeDock();
+      spRt.removeFilter();
+      delete api.spotlightBridge;
       spRt.dockPopover?.remove();
       spRt.hoverCard?.remove();
       spRt.dockPopover = spRt.hoverCard = null;

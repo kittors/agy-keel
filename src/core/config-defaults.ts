@@ -13,7 +13,7 @@ import type {
   TranslateMode
 } from '../types/config.ts';
 
-export const CONFIG_SCHEMA_VERSION = 1;
+export const CONFIG_SCHEMA_VERSION = 2;
 export const CONFIG_EXPORT_FORMAT = 'agy-keel-config';
 export const CONFIG_IMPORT_MAX_BYTES = 128 * 1024;
 
@@ -30,13 +30,14 @@ export const GOGC_OPTIONS: readonly GoGcOption[] = Object.freeze(['35', '50', '7
 export const MEMORY_PRESETS: readonly MemoryPreset[] = Object.freeze(['balanced', 'compact', 'custom']);
 
 export const DEFAULT_CONFIG: KeelConfig = Object.freeze({
+  schemaVersion: CONFIG_SCHEMA_VERSION,
   modules: Object.freeze({
     memoryGuard: true,
     spotlight: true,
     telemetry: true,
-    composerIndicators: false,
+    composerIndicators: true,
     workspaceUx: true,
-    i18n: false
+    i18n: true
   }),
   language: 'auto',
   currency: 'USD',
@@ -105,6 +106,8 @@ export const DEFAULT_CONFIG: KeelConfig = Object.freeze({
     taskbarUnreadBadge: true,
     keepTurnOutline: true,
     keepOverviewOpen: true,
+    overviewTaskProgress: true,
+    sidebarQuotaRing: true,
     pinOverviewNarrow: false,
     sidebarProjectLimit: 0,
     responseBranch: true,
@@ -141,6 +144,12 @@ export const DEFAULT_CONFIG: KeelConfig = Object.freeze({
     customCssEnabled: false
   })
 });
+
+export function shouldEnableZhI18n(
+  config: Pick<KeelConfig, 'modules' | 'language'> | null | undefined
+): boolean {
+  return Boolean(config?.modules?.i18n && config.language !== 'en-US');
+}
 
 export function applyMemoryPreset(preset: unknown): Record<string, unknown> {
   if (preset === 'compact') {

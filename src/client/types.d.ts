@@ -1,4 +1,24 @@
+import type { HostStoreActivity } from './spotlight/host-store.ts';
+import type { SpotlightCfg, SpotlightDockFilter, SpotlightRuntime, SpotlightSession } from './spotlight/state.ts';
+import type { spCopyText } from './spotlight/utils.ts';
 import type { KeelConfig } from '../types/config.ts';
+
+export interface SpotlightDockBridge {
+  rt: SpotlightRuntime;
+  getCfg: () => SpotlightCfg;
+  getCurrentId: () => string;
+  collectDockSessions: (resolvedById: Map<string, SpotlightSession>, hostActiveMap: Map<string, HostStoreActivity>, nowMs: number, cfg: SpotlightCfg) => SpotlightSession[];
+  filterDockSessions: (items: SpotlightSession[], filter: SpotlightDockFilter) => { list: SpotlightSession[]; isRecentFallback: boolean };
+  ackCompleted: (id: string, nowMs?: number) => void;
+  ackAllCompleted: (ids: string[], nowMs?: number) => void;
+  setCollapsed: (next: boolean) => void;
+  setFilter: (next: SpotlightDockFilter) => void;
+  copyText: typeof spCopyText;
+  formatAgo: (tsMs: unknown, nowMs: number, isEn: boolean) => string;
+  formatCompact: (ms: unknown) => string;
+  formatProject: (session: SpotlightSession | null | undefined) => string;
+  scheduleSync: () => void;
+}
 
 export interface HostStore {
   getState?: () => Record<string, unknown>;
@@ -97,6 +117,7 @@ export interface KeelClientApi {
   getBoot(): KeelClientBoot | null;
   getState(): KeelClientState;
   navigateToConversation?: (id: string) => void;
+  spotlightBridge?: SpotlightDockBridge;
   boot(bootCfg: KeelClientBoot, initialState?: KeelClientState): void;
   dispose(opts?: { preserveSettings?: boolean }): void;
 }

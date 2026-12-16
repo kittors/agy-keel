@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -17,8 +17,13 @@ test('config store persists atomically and validates export/import bundles', () 
   try {
     const store = createConfigStore({ configPath: join(dir, 'config.json'), dataDir: dir });
     const initial = store.get();
+    assert.equal(initial.schemaVersion, 2);
     assert.equal(initial.modules.memoryGuard, true);
-    assert.equal(initial.modules.i18n, false);
+    assert.equal(initial.modules.spotlight, true);
+    assert.equal(initial.modules.telemetry, true);
+    assert.equal(initial.modules.composerIndicators, true);
+    assert.equal(initial.modules.workspaceUx, true);
+    assert.equal(initial.modules.i18n, true);
     assert.equal(initial.spotlight.highlightStyle, 'pill');
 
     const updated = store.update({ currency: 'CNY', memory: applyMemoryPreset('compact') });
@@ -76,4 +81,48 @@ test('lazy module registry loads zero disabled modules and disposes on disable',
 
   await registry.disposeAll();
   assert.equal(disposed, 2);
+});
+
+test('legacy v1 config auto-enables core modules once on upgrade and preserves explicit user opt-out afterwards', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'keel-mig-'));
+  try {
+    const cfgPath = join(dir, 'config.json');
+    // 模拟早期老版本磁盘配置（无 schemaVersion，且部分核心模块处于历史关闭态）
+    writeFileSync(cfgPath, JSON.stringify({
+      modules: {
+        memoryGuard: false,
+        spotlight: true,
+        telemetry: false,
+        composerIndicators: false,
+        workspaceUx: true,
+        i18n: false
+      },
+      currency: 'CNY'
+    }));
+
+    const store1 = createConfigStore({ configPath: cfgPath, dataDir: dir });
+    const upgraded = store1.get();
+    assert.equal(upgraded.schemaVersion, 2);
+    assert.equal(upgraded.currency, 'CNY');
+    assert.equal(upgraded.modules.memoryGuard, true);
+    assert.equal(upgraded.modules.telemetry, true);
+    assert.equal(upgraded.modules.composerIndicators, true);
+    assert.equal(upgraded.modules.i18n, true);
+
+    // 确认迁移结果已原子持久化为 schemaVersion: 2
+    const persisted = JSON.parse(readFileSync(cfgPath, 'utf8')) as { schemaVersion: number; modules: Record<string, boolean> };
+    assert.equal(persisted.schemaVersion, 2);
+    assert.equal(persisted.modules.memoryGuard, true);
+
+    // 升级完成后用户主动关闭某模块，下次重启加载必须严格尊重用户选择
+    store1.update({ modules: { memoryGuard: false, i18n: false } });
+    const store2 = createConfigStore({ configPath: cfgPath, dataDir: dir });
+    const reloaded = store2.get();
+    assert.equal(reloaded.schemaVersion, 2);
+    assert.equal(reloaded.modules.memoryGuard, false);
+    assert.equal(reloaded.modules.i18n, false);
+    assert.equal(reloaded.modules.telemetry, true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

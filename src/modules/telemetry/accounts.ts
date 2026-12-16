@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { atomicWriteJson } from '../../core/config.ts';
 
 export interface AccountMeta {
   email: string;
@@ -51,6 +52,8 @@ export interface LocalQuotaSample {
   bucketId?: string;
   epochId?: number;
   reboundAtMs?: number | null;
+  lastReadyCapTokens?: number | null;
+  lastReadyCapCostUsd?: number | null;
   checkpoints?: QuotaCheckpoint[];
 }
 
@@ -237,4 +240,30 @@ export function buildGroupsFromSamplesForAccount(
     rawGroups: ['gemini', 'claude', 'argon', 'other'].filter(k => byPool.has(k)).map(k => byPool.get(k)!),
     lastAt
   };
+}
+
+export function persistReadyQuotaCaps(
+  appDataDir: string,
+  updates: readonly { id: string; capTokens: number; capCostUsd: number | null }[]
+): void {
+  if (!updates.length) return;
+  const samplePath = join(appDataDir, 'keel', 'quota-samples.json');
+  if (!existsSync(samplePath)) return;
+  try {
+    const list = JSON.parse(readFileSync(samplePath, 'utf8')) as LocalQuotaSample[];
+    if (!Array.isArray(list) || !list.length) return;
+    const byId = new Map(updates.map(u => [u.id, u]));
+    let dirty = false;
+    for (const s of list) {
+      const u = s?.id ? byId.get(s.id) : undefined;
+      if (!u || !Number.isFinite(u.capTokens) || u.capTokens <= 0) continue;
+      const prev = Number(s.lastReadyCapTokens || 0);
+      if (!prev || Math.abs(u.capTokens - prev) / prev >= 0.02) {
+        s.lastReadyCapTokens = Math.round(u.capTokens);
+        s.lastReadyCapCostUsd = u.capCostUsd != null && Number.isFinite(u.capCostUsd) ? Number(u.capCostUsd.toFixed(2)) : null;
+        dirty = true;
+      }
+    }
+    if (dirty) atomicWriteJson(samplePath, list);
+  } catch {}
 }

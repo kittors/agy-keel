@@ -55,10 +55,10 @@ export async function purgeMemorySilentlyOp(
   const before = deps.getLatestSnapshot() || await deps.refresh({ includeHotspots: false });
   const beforeTotalMb = Number(before?.ag_total_mb || 0);
   const beforeRenGpuMb = Number(before?.renderers?.total_mb || 0) + Number(before?.gpu_mb || 0);
-  const purgeRes = await deps.cdpHub.runSilentMemoryPurge({ includeLocalPreviews });
+  const swapUsedMb = Number(before?.swap?.used_mb || 0);
+  const purgeRes = await deps.cdpHub.runSilentMemoryPurge({ includeLocalPreviews, swapUsedMb });
   if (!purgeRes.ok) return { ok: false as const, error: purgeRes.error || '无感释放失败' };
-  maybeTrimHeap(0, 0);
-  await new Promise(resolve => setTimeout(resolve, purgeRes.purgedWebviews > 0 ? 1500 : 500));
+  await new Promise(resolve => setTimeout(resolve, purgeRes.purgedWebviews > 0 ? 900 : 250));
   const after = await deps.refresh({ includeHotspots: false });
   const sameMetric = (!before?.mem_source || before.mem_source === 'footprint') && (!after?.mem_source || after.mem_source === 'footprint');
   const afterTotalMb = Number(after?.ag_total_mb || beforeTotalMb);
@@ -76,16 +76,19 @@ export async function purgeMemorySilentlyOp(
       ? `已清理 ${purgeRes.purgedWebviews} 个后台网页，系统内存采样暂忙，稍后同步真实占用`
       : '已执行压力清扫，系统内存采样暂忙，稍后同步真实占用';
   } else if (parts.length > 0) {
-    summary = `无感释放完成：${parts.join(' · ')}（未刷新主界面 · 任务零中断）`;
+    summary = `释放完成：${parts.join(' · ')}（任务零中断）`;
   } else {
     const lsMb = Number(after?.language_server?.mem_mb || 0);
     const taskMb = Number(after?.session_tasks?.tree_total_mb ?? after?.session_tasks?.total_mb ?? 0);
     const hint = lsMb >= 2500
       ? `主力占用在核心引擎 ${fmtSz(lsMb)}（需空闲时重启应用）`
       : (taskMb >= 800 ? `主力占用在派生任务 ${fmtSz(taskMb)}（可在进程页按需清理）` : '主力占用在主窗口渲染缓存（可点重载界面重置）');
-    summary = `后台已无僵尸网页，本次物理内存未明显下降：${hint}`;
+    summary = purgeRes.skippedFullGcForSwap
+      ? `后台已无僵尸网页，本次物理内存未明显下降（高虚拟内存下已跳过主窗口全堆扫描防卡顿）：${hint}`
+      : `后台已无僵尸网页，本次物理内存未明显下降：${hint}`;
   }
   deps.appendAlert('ACTION', summary);
+  setImmediate(() => { maybeTrimHeap(0, 0); });
   return {
     ...purgeRes,
     ok: true as const,

@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { HIGH_SWAP_SKIP_FULL_GC_MB, selectSweepTargets } from '../src/core/cdp-memory-purge.ts';
 import { computeGrowthSlopeMbPerHour, sanitizeMetricHistory } from '../src/modules/memory-guard/parsers.ts';
 import { purgeMemorySilentlyOp } from '../src/modules/memory-guard/ui-memory-ops.ts';
 import type { MemorySnapshot } from '../src/types/memory.ts';
+import { renderFoundationComponentsCss } from '../src/ui/foundation/css-components.ts';
 
 function fakeSnap(overrides: Partial<MemorySnapshot> = {}): MemorySnapshot {
   return {
@@ -121,4 +124,55 @@ test('purgeMemorySilentlyOp honestly explains primary memory owner when no zombi
     assert.ok(res.summary.includes('后台已无僵尸网页'));
     assert.ok(res.summary.includes('核心引擎'));
   }
+});
+
+test('selectSweepTargets excludes keel-panel, devtools, iframes, and data URLs, placing hub last with max 6 targets', () => {
+  const mk = (id: string, type: string, url: string, title = 'Page') => ({
+    id, type, url, title, webSocketDebuggerUrl: `ws://127.0.0.1:9222/devtools/page/${id}`
+  });
+  const selected = selectSweepTargets([
+    mk('hub', 'page', 'http://127.0.0.1:55213/c/abc', 'Chat - Antigravity'),
+    mk('keel-1', 'page', 'plugin://agy-keel--keel-63195/?tab=monitor', 'Keel 控制面板'),
+    mk('keel-2', 'page', 'http://127.0.0.1:63195/?tab=monitor', 'Keel'),
+    mk('sub-iframe', 'iframe', 'http://127.0.0.1:55213/sub', 'Nested'),
+    mk('srcdoc', 'iframe', 'about:srcdoc', 'about:srcdoc'),
+    mk('data-blank', 'page', 'data:text/html,hi', 'Blank'),
+    mk('dt', 'page', 'devtools://devtools/bundled/inspector.html', 'DevTools'),
+    mk('bg-1', 'page', 'plugin://other--view-123/', 'Other Plugin'),
+    mk('bg-2', 'page', 'http://127.0.0.1:4173/', 'Local App'),
+    mk('hub', 'page', 'http://127.0.0.1:55213/c/abc', 'Duplicate Hub')
+  ]);
+  assert.deepEqual(selected.map(t => t.id), ['bg-1', 'bg-2', 'hub']);
+});
+
+test('purge-silent stays free of critical/forciblyPurgeMemory bursts and passes swapUsedMb for STW guard', async () => {
+  const purgeSrc = readFileSync(new URL('../src/core/cdp-memory-purge.ts', import.meta.url), 'utf8');
+  assert.equal(purgeSrc.includes("'Memory.forciblyPurgeMemory'"), false, 'must not call Memory.forciblyPurgeMemory');
+  assert.equal(/level:\s*'critical'/.test(purgeSrc), false, 'must not broadcast critical memory pressure during silent purge');
+  assert.equal(HIGH_SWAP_SKIP_FULL_GC_MB, 4096);
+
+  let receivedSwap = -1;
+  const before = fakeSnap({ swap: { total_mb: 10240, used_mb: 9338, free_mb: 902 } });
+  const res = await purgeMemorySilentlyOp({
+    cdpHub: {
+      runSilentMemoryPurge: async (opts: { swapUsedMb?: number }) => {
+        receivedSwap = Number(opts?.swapUsedMb || 0);
+        return { ok: true, purgedWebviews: 0, purgedTitles: [], sweptTargets: 2, jsReclaimedMb: 3, nodesReclaimed: 40, skippedFullGcForSwap: true };
+      }
+    } as never,
+    getLatestSnapshot: () => before,
+    refresh: async () => before,
+    appendAlert: () => {}
+  });
+  assert.equal(receivedSwap, 9338);
+  assert.equal(res.ok, true);
+  if (res.ok) assert.ok(res.summary.includes('防卡顿'));
+});
+
+test('arc loader uses pure GPU compositor rotation and pauses idle button loaders', () => {
+  const css = renderFoundationComponentsCss();
+  assert.equal(/stroke-dashoffset/.test(css), false, 'arc loader must not animate main-thread stroke-dashoffset');
+  assert.equal(/@keyframes\s+sn-ld-arc/.test(css), false, 'must remove main-thread stroke-dasharray keyframes');
+  assert.match(css, /\.sn-ld-arc\s*>\s*svg\s*\{[^}]*will-change:\s*transform/);
+  assert.match(css, /\.sn-btn:not\(\.sn-busy\)\s+\.sn-ld\s*>\s*svg[^}]*animation-play-state:\s*paused/);
 });

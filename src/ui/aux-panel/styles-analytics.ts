@@ -226,7 +226,7 @@ export function renderAuxAnalyticsCss(): string {
       .keel-pg-slots { display: inline-flex; align-items: center; gap: 3px; }
       .keel-search-wrap { position: relative; flex: 1; min-width: 140px; display: flex; align-items: center; }
       .keel-search-wrap .sn-ic { position: absolute; left: 9px; color: var(--sn-label3); pointer-events: none; }
-      .keel-search-in { width: 100%; padding-left: 28px; border-radius: var(--sn-r-full); }
+      .keel-search-in { width: 100%; min-width: 0; padding-left: 28px; padding-right: 10px; border-radius: var(--sn-r-full); text-overflow: ellipsis; }
 
       .keel-tbl-board {
         flex: 1; min-height: 0; display: flex; flex-direction: column;

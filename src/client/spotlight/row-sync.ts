@@ -1,7 +1,8 @@
 import type { HostStoreActivity } from './host-store.ts';
+import { spBuildHostStoreDockSession, spReadHostStoreUnreadList, spReadHostSummaryLastModMs } from './host-store.ts';
 import type { NativeIndicator } from './sidebar-dom.ts';
 import { findNativeRelativeAgeEl, findNativeUnreadDotEl } from './sidebar-dom.ts';
-import type { SpotlightCfg, SpotlightSession } from './state.ts';
+import type { SpotlightCfg, SpotlightDockFilter, SpotlightSession } from './state.ts';
 import {
   SP_COMPLETED_TTL_MS,
   SP_EXT_ATTR,
@@ -81,7 +82,7 @@ export function resolveRowSession(
     if (spRt.completedSessions.delete(id)) spPersistCompleted();
   } else {
     const observed = spRt.activeObserved.get(id);
-    const domUnread = sbState === 'unread' || row.getAttribute('data-unread') === 'true';
+    const domUnread = sbState === 'unread' || row.getAttribute('data-unread') === 'true' || Boolean(nativeUnreadDot);
     if (observed) {
       spRt.activeObserved.delete(id);
       const dur = typeof fromBackend?.lastTurnDurationMs === 'number' && Number.isFinite(fromBackend.lastTurnDurationMs)
@@ -91,7 +92,10 @@ export function resolveRowSession(
     } else if (typeof fromBackend?.completedAtMs === 'number' && Number.isFinite(fromBackend.completedAtMs)) {
       spMarkSessionCompleted(id, { completedAtMs: fromBackend.completedAtMs, durationMs: fromBackend.lastTurnDurationMs, nowMs });
     } else if (domUnread) {
-      spMarkSessionCompleted(id, { completedAtMs: fromBackend?.updatedAtMs || nowMs, durationMs: fromBackend?.lastTurnDurationMs, nowMs });
+      const lastModMs = fromBackend?.updatedAtMs ?? spReadHostSummaryLastModMs(id);
+      if (!lastModMs || nowMs - lastModMs <= SP_COMPLETED_TTL_MS) {
+        spMarkSessionCompleted(id, { completedAtMs: lastModMs || nowMs, durationMs: fromBackend?.lastTurnDurationMs, nowMs });
+      }
     }
     spRt.localRunningSince.delete(id);
     spRt.localPausedElapsed.delete(id);
@@ -101,7 +105,9 @@ export function resolveRowSession(
   if (completedEntry) {
     const currentId = spGetCurrentConversationId();
     const focused = spIsWindowFocused();
+    const staleHostMod = completedEntry.durationMs == null ? spReadHostSummaryLastModMs(id) : null;
     const expired = (nowMs - completedEntry.completedAtMs > SP_COMPLETED_TTL_MS)
+      || (staleHostMod !== null && nowMs - staleHostMod > SP_COMPLETED_TTL_MS)
       || (completedEntry.autoClearAtMs !== null && Number.isFinite(completedEntry.autoClearAtMs) && nowMs >= completedEntry.autoClearAtMs);
     if (expired) {
       spAcknowledgeCompleted(id, nowMs);
@@ -135,8 +141,11 @@ export function resolveRowSession(
     spRt.localPausedElapsed.delete(id);
   }
 
+  const explicitTitle = row.querySelector?.('.keel-pf-title, .agy-sp-dock-item-title')?.textContent;
   const link = row.matches?.('a[href^="/c/"]') ? row : row.querySelector?.('a[href^="/c/"]');
-  const domTitle = String(link?.textContent || row.textContent || '').replace(/\s+/g, ' ').trim();
+  const titleRoot = explicitTitle ? null : ((link || row).cloneNode(true) as Element);
+  if (titleRoot) for (const junk of titleRoot.querySelectorAll(`[${SP_EXT_ATTR}], .agy-sp-inline-timer, [data-agy-sp-muted-age], [data-testid="status-unread-dot"], button`)) junk.remove();
+  const domTitle = String(explicitTitle || titleRoot?.textContent || '').replace(/\s+/g, ' ').replace(/[\s✓✔✅]+$/u, '').trim();
   const cachedTel = spRt.priorityTelemetryCache.get(id);
   const telemetry = (fromBackend?.telemetry?.source === 'sqlite' ? fromBackend.telemetry : null) || cachedTel || fromBackend?.telemetry || null;
   const t = spCopyText(cfg.isEn);
@@ -158,6 +167,8 @@ export function resolveRowSession(
     lastTurnStartedAtMs: fromBackend?.lastTurnStartedAtMs ?? null,
     lastTurnDurationMs: fromBackend?.lastTurnDurationMs ?? completedEntry?.durationMs ?? null,
     updatedAtMs: fromBackend?.updatedAtMs ?? fromBackend?.lastActivityAtMs ?? null,
+    backgroundTasks: Number(fromBackend?.backgroundTasks || 0),
+    subagents: Number(fromBackend?.subagents || 0),
     telemetry,
     nativeAgeEl
   };
@@ -269,4 +280,108 @@ export function upsertInlineTimer(
     formatted = spFormatCompact(elapsedMs);
   }
   if (textNode && textNode.textContent !== formatted) textNode.textContent = formatted;
+}
+
+export function collectDockSessions(
+  resolvedById: Map<string, SpotlightSession>,
+  hostActiveMap: Map<string, HostStoreActivity>,
+  nowMs: number,
+  cfg: SpotlightCfg
+): SpotlightSession[] {
+  for (const [id, comp] of [...spRt.completedSessions.entries()]) {
+    const staleMod = comp.durationMs == null ? spReadHostSummaryLastModMs(id) : null;
+    if (nowMs - comp.completedAtMs > SP_COMPLETED_TTL_MS || (staleMod !== null && nowMs - staleMod > SP_COMPLETED_TTL_MS)) {
+      spAcknowledgeCompleted(id, nowMs);
+    }
+  }
+  const merged = new Map<string, SpotlightSession>();
+  const currentId = spGetCurrentConversationId();
+  const focused = spIsWindowFocused();
+  for (const [id, session] of resolvedById.entries()) {
+    if (['waiting', 'running', 'cancelling', 'completed'].includes(session.status)) merged.set(id, session);
+  }
+  for (const [id, entry] of hostActiveMap.entries()) {
+    if (merged.has(id)) continue;
+    merged.set(id, spBuildHostStoreDockSession(entry, spRt.sessionMap.get(id) || null, nowMs));
+  }
+  for (const [id, item] of spRt.sessionMap.entries()) {
+    if (resolvedById.has(id) || merged.has(id)) continue;
+    const isBackendActive = ['waiting', 'running', 'cancelling'].includes(item.status);
+    if (isBackendActive) {
+      const backendTrusted = item.runStateSource === 'api' || item.status === 'waiting' || item.activityKind === 'subagent';
+      const idleObservedUpdatedAt = spRt.domIdleObservedAt.get(id);
+      if (!backendTrusted && idleObservedUpdatedAt !== undefined) {
+        if ((item.updatedAtMs || 0) <= idleObservedUpdatedAt) continue;
+        spRt.domIdleObservedAt.delete(id);
+      }
+      merged.set(id, item);
+      continue;
+    }
+    if (cfg.highlightCompleted) {
+      if (typeof item.completedAtMs === 'number' && Number.isFinite(item.completedAtMs)) {
+        spMarkSessionCompleted(id, { completedAtMs: item.completedAtMs, durationMs: item.lastTurnDurationMs, nowMs });
+      }
+      const comp = spRt.completedSessions.get(id);
+      if (comp) {
+        const staleMod = comp.durationMs == null ? spReadHostSummaryLastModMs(id) : null;
+        const expired = (nowMs - comp.completedAtMs > SP_COMPLETED_TTL_MS)
+          || (staleMod !== null && nowMs - staleMod > SP_COMPLETED_TTL_MS)
+          || (comp.autoClearAtMs !== null && Number.isFinite(comp.autoClearAtMs) && nowMs >= comp.autoClearAtMs);
+        if (expired) {
+          spAcknowledgeCompleted(id, nowMs);
+        } else if (currentId && currentId === id && focused && comp.completedOnBlur) {
+          comp.completedOnBlur = false;
+          comp.autoClearAtMs = nowMs + SP_REFOCUS_COMPLETED_HOLD_MS;
+          spPersistCompleted();
+          merged.set(id, { ...item, status: 'completed', completedAtMs: comp.completedAtMs, lastTurnDurationMs: item.lastTurnDurationMs ?? comp.durationMs ?? null });
+        } else if (currentId && currentId === id && focused && (comp.autoClearAtMs === null || !Number.isFinite(comp.autoClearAtMs))) {
+          spAcknowledgeCompleted(id, nowMs);
+        } else {
+          merged.set(id, { ...item, status: 'completed', completedAtMs: comp.completedAtMs, lastTurnDurationMs: item.lastTurnDurationMs ?? comp.durationMs ?? null });
+        }
+      }
+    }
+  }
+  if (cfg.highlightCompleted) {
+    const activeIds = new Set<string>([...merged.keys(), ...hostActiveMap.keys()]);
+    for (const u of spReadHostStoreUnreadList(activeIds, currentId, nowMs)) {
+      if (merged.has(u.id)) continue;
+      const fb = spRt.sessionMap.get(u.id);
+      merged.set(u.id, {
+        ...(fb || {}),
+        id: u.id,
+        title: fb?.title || u.title || u.id,
+        projectId: fb?.projectId || u.projectId || '',
+        projectName: fb?.projectName || '',
+        status: 'completed',
+        completedAtMs: u.updatedAtMs,
+        updatedAtMs: fb?.updatedAtMs ?? u.updatedAtMs,
+        lastTurnDurationMs: fb?.lastTurnDurationMs ?? null
+      });
+    }
+  }
+  for (const id of [...spRt.dockOrderTime.keys()]) if (!merged.has(id)) spRt.dockOrderTime.delete(id);
+  for (const [id, item] of merged.entries()) {
+    if (!spRt.dockOrderTime.has(id)) {
+      spRt.dockOrderTime.set(id, item.completedAtMs || item.activeTurnStartedAtMs || item.updatedAtMs || nowMs);
+    }
+  }
+  const rank = (s: string): number => (s === 'waiting' ? 0 : s === 'running' ? 1 : s === 'cancelling' ? 2 : 3);
+  return [...merged.values()].sort((a, b) => {
+    const diff = rank(a.status) - rank(b.status);
+    if (diff !== 0) return diff;
+    const tDiff = (spRt.dockOrderTime.get(b.id) || 0) - (spRt.dockOrderTime.get(a.id) || 0);
+    return tDiff !== 0 ? tDiff : a.id.localeCompare(b.id);
+  });
+}
+
+export function filterDockSessions(items: SpotlightSession[], filter: SpotlightDockFilter): { list: SpotlightSession[]; isRecentFallback: boolean } {
+  if (filter === 'todo') return { list: items.filter(i => i.status === 'waiting' || i.status === 'completed'), isRecentFallback: false };
+  if (filter === 'running') return { list: items.filter(i => i.status === 'running' || i.status === 'cancelling'), isRecentFallback: false };
+  if (items.length > 0) return { list: items, isRecentFallback: false };
+  const recent = [...spRt.sessionMap.values()]
+    .filter(s => s?.id && s.status === 'idle')
+    .sort((a, b) => Number(b.updatedAtMs || b.lastActivityAtMs || 0) - Number(a.updatedAtMs || a.lastActivityAtMs || 0))
+    .slice(0, 4);
+  return { list: recent, isRecentFallback: recent.length > 0 };
 }

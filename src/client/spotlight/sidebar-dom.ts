@@ -200,7 +200,7 @@ export function restoreSuppressedNativeTips(): void {
 }
 
 function isExcludedRow(el: Element): boolean {
-  return Boolean(el.closest?.(`[${SP_EXT_ATTR}="${spRt.extId}"], [data-testid="subagent-node"], [data-testid*="subagent"]`));
+  return Boolean(el.closest?.(`[${SP_EXT_ATTR}="${spRt.extId}"], [data-keel-filter-hidden="1"], [data-testid="subagent-node"], [data-testid*="subagent"]`));
 }
 
 export function findSidebarRows(): Element[] {

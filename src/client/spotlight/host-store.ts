@@ -79,12 +79,77 @@ export function spExtractHostActiveFromSummaries(summaries: unknown): Map<string
   return out;
 }
 
+export interface HostStoreUnread {
+  id: string;
+  title: string;
+  projectId: string;
+  updatedAtMs: number;
+}
+
+export function spExtractHostUnreadFromStore(
+  summaries: unknown,
+  localLastViewedTimes: unknown,
+  activeIds: Set<string>,
+  currentId: string,
+  nowMs: number
+): HostStoreUnread[] {
+  const out: HostStoreUnread[] = [];
+  if (!summaries || typeof summaries !== 'object' || !localLastViewedTimes || typeof localLastViewedTimes !== 'object') return out;
+  const viewed = localLastViewedTimes as Record<string, number>;
+  const entries: Array<[string, RawHostSummary]> = summaries instanceof Map
+    ? [...(summaries as Map<string, RawHostSummary>).entries()]
+    : Object.entries(summaries as Record<string, RawHostSummary>);
+  const maxAgeMs = 24 * 60 * 60 * 1000;
+
+  for (const [id, raw] of entries) {
+    if (!id || id === currentId || activeIds.has(id) || !raw || typeof raw !== 'object' || raw.archived || raw.deleted) continue;
+    const meta = raw.trajectoryMetadata;
+    if (meta?.parentConversationId || Number(meta?.nestingDepth || 0) > 0 || (meta?.rootConversationId && meta.rootConversationId !== id)) continue;
+    const viewedSec = Number(viewed[id] || 0);
+    const modMs = spParseProtoTimeMs(raw.lastModifiedTime);
+    if (!viewedSec || !modMs || nowMs - modMs > maxAgeMs) continue;
+    if (modMs <= viewedSec * 1000 + 2500) continue;
+    if ((spRt.ackedCompletedAt.get(id) || 0) >= modMs) continue;
+    out.push({
+      id,
+      title: String(raw.annotations?.title || raw.summary || '').trim(),
+      projectId: String(meta?.projectId || '').trim(),
+      updatedAtMs: modMs
+    });
+  }
+  out.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+  return out.slice(0, 12);
+}
+
+export function spReadHostSummaryLastModMs(id: string): number | null {
+  try {
+    const sums = (spRt.api?.getHostHandles?.()?.store?.getState?.() as { trajectorySummaries?: { summaries?: unknown } } | undefined)?.trajectorySummaries?.summaries;
+    if (!sums || typeof sums !== 'object') return null;
+    const raw = sums instanceof Map ? sums.get(id) : (sums as Record<string, RawHostSummary>)[id];
+    return raw ? (spParseProtoTimeMs(raw.lastModifiedTime) || spParseProtoTimeMs(raw.createdTime)) : null;
+  } catch {
+    return null;
+  }
+}
+
 export function spReadHostStoreActiveMap(): Map<string, HostStoreActivity> {
   try {
     const st = spRt.api?.getHostHandles?.()?.store?.getState?.() as { trajectorySummaries?: { summaries?: unknown } } | undefined;
     return spExtractHostActiveFromSummaries(st?.trajectorySummaries?.summaries);
   } catch {
     return new Map();
+  }
+}
+
+export function spReadHostStoreUnreadList(activeIds: Set<string>, currentId: string, nowMs: number): HostStoreUnread[] {
+  try {
+    const st = spRt.api?.getHostHandles?.()?.store?.getState?.() as {
+      trajectorySummaries?: { summaries?: unknown };
+      conversation?: { localLastViewedTimes?: unknown };
+    } | undefined;
+    return spExtractHostUnreadFromStore(st?.trajectorySummaries?.summaries, st?.conversation?.localLastViewedTimes, activeIds, currentId, nowMs);
+  } catch {
+    return [];
   }
 }
 

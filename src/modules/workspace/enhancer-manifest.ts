@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { join } from 'node:path';
 import { CUSTOM_CSS_PATH, PLUGIN_ROOT } from '../../core/paths.ts';
+import { shouldEnableZhI18n } from '../../core/config-defaults.ts';
 import type { KeelConfig } from '../../types/config.ts';
 import type { MemorySnapshot } from '../../types/memory.ts';
 import { loadMergedZhDict } from './i18n-zh.ts';
@@ -19,7 +20,6 @@ export const CLIENT_INLINE_SLICE_PARTS: Record<string, readonly string[]> = {
     'spotlight/host-store.ts',
     'spotlight/sidebar-dom.ts',
     'spotlight/row-sync.ts',
-    'spotlight/dock.ts',
     'spotlight/hover-card.ts',
     'spotlight/index.ts'
   ],
@@ -28,6 +28,8 @@ export const CLIENT_INLINE_SLICE_PARTS: Record<string, readonly string[]> = {
 };
 
 export const CLIENT_REMOTE_SLICE_PARTS: Record<string, readonly string[]> = {
+  'spotlight-dock': ['spotlight/dock-styles.ts', 'spotlight/dock-item.ts', 'spotlight/dock.ts'],
+  'spotlight-filter': ['spotlight/filter-styles.ts', 'spotlight/filter-data.ts', 'spotlight/filter-render.ts', 'spotlight/filter-bar.ts'],
   ux: ['ux/index.ts'],
   'ux-file-menu': ['ux/file-menu.ts'],
   'ux-input': ['ux/image-compress.ts', 'ux/input-helpers.ts'],
@@ -36,6 +38,8 @@ export const CLIENT_REMOTE_SLICE_PARTS: Record<string, readonly string[]> = {
   'ux-auto-approve': ['ux/auto-approve.ts'],
   'ux-translate': ['ux/thinking-translate.ts'],
   'ux-btw': ['ux/btw-sidechat.ts'],
+  'ux-overview-progress': ['ux/overview-progress-css.ts', 'ux/overview-progress-render.ts', 'ux/overview-progress.ts'],
+  'ux-sidebar-quota': ['ux/sidebar-quota-css.ts', 'ux/sidebar-quota-data.ts', 'ux/sidebar-quota-popover.ts', 'ux/sidebar-quota.ts'],
   'i18n-settings': ['i18n/dict-settings.ts'],
   'i18n-ext': ['i18n/dict-ext.ts', 'i18n/rules-ext.ts']
 };
@@ -226,7 +230,10 @@ export function buildClientInjectionBundle({
   lazyCode?: boolean;
 }) {
   const activeSlices: string[] = [];
-  if (config?.modules?.spotlight && config?.spotlight?.syncNativeSidebar !== false) activeSlices.push('spotlight');
+  if (config?.modules?.spotlight && config?.spotlight?.syncNativeSidebar !== false) {
+    activeSlices.push('spotlight', 'spotlight-filter');
+    if (config?.spotlight?.showActiveDock !== false) activeSlices.push('spotlight-dock');
+  }
   if (config?.modules?.composerIndicators) activeSlices.push('composer');
   if (config?.modules?.workspaceUx) {
     activeSlices.push('ux');
@@ -237,8 +244,12 @@ export function buildClientInjectionBundle({
     if (config?.ux?.autoApprovePermission) activeSlices.push('ux-auto-approve');
     if (config?.ux?.thinkingTranslate) activeSlices.push('ux-translate');
     if (config?.ux?.btwSideChat !== false) activeSlices.push('ux-btw');
+    if (config?.ux?.overviewTaskProgress !== false) activeSlices.push('ux-overview-progress');
   }
-  if (config?.modules?.i18n && config?.language !== 'en-US') {
+  if ((config?.modules?.workspaceUx || config?.modules?.spotlight) && config?.ux?.sidebarQuotaRing !== false) {
+    activeSlices.push('ux-sidebar-quota');
+  }
+  if (shouldEnableZhI18n(config)) {
     activeSlices.push('i18n', 'i18n-settings', 'i18n-ext');
   }
 

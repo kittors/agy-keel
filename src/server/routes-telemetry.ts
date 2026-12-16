@@ -36,10 +36,37 @@ export async function handleTelemetryRoutes(ctx: RouteContext): Promise<boolean>
     const live = lsLive?.available
       ? lsLive
       : (await cdpHub.inspectUserQuota({ forceRefresh }).catch(() => null)) || lsLive;
-    const out = store
-      ? store.getQuotaDashboard(live)
-      : { available: false, source: 'disabled', email: '', subscription: null, groups: [], fetchedAt: Date.now() };
-    sendJson(res, 200, out);
+    if (store) {
+      sendJson(res, 200, store.getQuotaDashboard(live));
+      return true;
+    }
+    const groups = (live?.groups || []).map((g, idx) => {
+      const name = String(g.displayName || '');
+      const key = /gemini/i.test(name) ? 'gemini' : (/claude|gpt/i.test(name) ? 'claude' : `group-${idx}`);
+      const pick = (win: '5h' | 'weekly') => {
+        const b = (g.buckets || []).find(item => (item?.window === 'weekly' ? 'weekly' : '5h') === win);
+        if (!b || b.remainingFraction == null) return null;
+        const frac = Math.max(0, Math.min(1, Number(b.remainingFraction)));
+        return {
+          bucketId: b.bucketId || `${key}-${win}`,
+          window: win,
+          remainingFraction: frac,
+          remainingPct: Number((frac * 100).toFixed(1)),
+          resetTimeMs: Number.isFinite(b.resetTimeMs) ? Number(b.resetTimeMs) : null
+        };
+      };
+      return { key, displayName: name, rawName: name, weekly: pick('weekly'), fiveH: pick('5h') };
+    }).filter(g => g.weekly || g.fiveH);
+    const tierName = String(live?.userTier?.name || '').trim();
+    sendJson(res, 200, {
+      available: Boolean(live?.available && groups.length > 0),
+      source: live?.source || 'disabled',
+      email: String(live?.email || ''),
+      name: String(live?.name || ''),
+      subscription: tierName ? { tierId: String(live?.userTier?.id || ''), tierName, label: tierName, shortLabel: tierName.replace(/^Google\s+/i, '') } : null,
+      groups,
+      fetchedAt: live?.fetchedAt || Date.now()
+    });
     return true;
   }
 

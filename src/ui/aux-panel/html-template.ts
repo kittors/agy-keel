@@ -172,7 +172,7 @@ export function renderAuxPanelTemplate(params: AuxTemplateParams): string {
             <button type="button" role="tab" data-proc-sc="sessions" aria-selected="true">会话服务</button>
             <button type="button" role="tab" data-proc-sc="ports" aria-selected="false">端口服务</button>
           </div>
-          <div class="keel-search-wrap">${icons.search}<input id="proc-search-in" class="sn-input keel-search-in" type="search" placeholder="搜索项目、会话或端口…" aria-label="筛选进程"/></div>
+          <div class="keel-search-wrap">${icons.search}<input id="proc-search-in" class="sn-input keel-search-in" type="search" placeholder="搜索服务或端口…" aria-label="筛选进程"/></div>
         </div>
         <div id="proc-stage" class="keel-tab-stage">
           <div id="proc-skel" class="keel-tab-stage" hidden></div>

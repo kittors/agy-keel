@@ -1,6 +1,6 @@
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -84,4 +84,85 @@ export function ensureKeelDirs(): void {
   for (const dir of [KEEL_DATA_DIR, ARCHIVE_DIR, ARCHIVE_BRAIN_DIR, ARCHIVE_CLI_DB_DIR]) {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
   }
+}
+
+export interface ExternalConversationDir {
+  dir: string;
+  source: string;
+}
+
+function dirHasSqliteDb(dir: string): boolean {
+  try {
+    return readdirSync(dir).some(f => f.endsWith('.db'));
+  } catch {
+    return false;
+  }
+}
+
+function collectNestedConvDirs(root: string, source: string, maxDepth: number, out: ExternalConversationDir[]): void {
+  if (!root || !existsSync(root)) return;
+  const walk = (cur: string, depth: number): void => {
+    let entries;
+    try { entries = readdirSync(cur, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      if (!e.isDirectory()) continue;
+      const next = join(cur, e.name);
+      if (e.name === 'conversations') {
+        if (dirHasSqliteDb(next)) out.push({ dir: next, source });
+        continue;
+      }
+      if (depth < maxDepth && !['node_modules', '.git', 'brain', 'archive', 'sandbox', 'Cache'].includes(e.name)) {
+        walk(next, depth + 1);
+      }
+    }
+  };
+  walk(root, 0);
+}
+
+/**
+ * 自动发现本机第三方工具以隔离数据目录运行的 Antigravity 会话库（如 T3 Code / Orca / 自定义 --app-data-dir），
+ * 使同一 Google 账号在本机通过第三方 harness 消耗的 Token 与费用一并纳入统计与额度估算。
+ */
+export function discoverExternalConversationDirs(
+  homeDir: string = HOME_DIR,
+  excludeDirs: readonly string[] = [CONVERSATIONS_DIR, CLI_CONVERSATIONS_DIR]
+): ExternalConversationDir[] {
+  const found: ExternalConversationDir[] = [];
+  const excluded = new Set(excludeDirs.filter(Boolean).map(d => resolve(d)));
+  const seen = new Set<string>();
+
+  collectNestedConvDirs(join(homeDir, '.t3', 'userdata', 'providers', 'antigravity'), 't3-acp', 3, found);
+  for (const base of [
+    join(homeDir, 'Library', 'Application Support', 'orca', 'antigravity-chat'),
+    ...(process.env.APPDATA ? [join(process.env.APPDATA, 'orca', 'antigravity-chat')] : []),
+    join(homeDir, '.config', 'orca', 'antigravity-chat')
+  ]) {
+    collectNestedConvDirs(base, 'orca-acp', 2, found);
+  }
+
+  const gemDir = join(homeDir, '.gemini');
+  if (existsSync(gemDir)) {
+    try {
+      for (const e of readdirSync(gemDir, { withFileTypes: true })) {
+        if (!e.isDirectory() || !e.name.startsWith('antigravity-') || e.name === 'antigravity-browser-profile') continue;
+        const conv = join(gemDir, e.name, 'conversations');
+        if (existsSync(conv) && dirHasSqliteDb(conv)) found.push({ dir: conv, source: 'ext-acp' });
+      }
+    } catch {}
+  }
+
+  const customEnv = (process.env.AGY_KEEL_EXTRA_CONVERSATION_DIRS || '').trim();
+  if (customEnv) {
+    for (const raw of customEnv.split(delimiter).flatMap(s => s.split(','))) {
+      const p = raw.trim();
+      if (p && existsSync(p)) found.push({ dir: p, source: 'ext-custom' });
+    }
+  }
+
+  return found.filter(item => {
+    const abs = resolve(item.dir);
+    if (excluded.has(abs) || seen.has(abs)) return false;
+    seen.add(abs);
+    return true;
+  });
 }

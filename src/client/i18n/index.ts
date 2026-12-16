@@ -78,8 +78,17 @@ if (api) {
     }
   };
 
+  const isLocaleAllowed = (): boolean => {
+    const lang = api.getBoot()?.config?.language;
+    if (!lang || lang === 'zh-CN') return true;
+    if (lang === 'en-US') return false;
+    const navObj = (window as unknown as { navigator?: { language?: string; languages?: readonly string[] } }).navigator;
+    const nav = navObj ? (navObj.language || (navObj.languages && navObj.languages[0]) || '') : '';
+    return !nav || /^zh(?:[-_]|$)/i.test(nav);
+  };
+
   const run = (d: Record<string, string> | null | undefined): void => {
-    if (!d || !document.body) return;
+    if (!d || !document.body || !isLocaleAllowed()) return;
     const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
       acceptNode(node) {
         const p = node.parentElement;
@@ -121,7 +130,7 @@ if (api) {
   };
 
   const fetchFullDict = (): void => {
-    if (fullFetched || fullFetching || !api.apiFetch) return;
+    if (fullFetched || fullFetching || !api.apiFetch || !isLocaleAllowed()) return;
     fullFetching = true;
     api.apiFetch<{ ok?: boolean; dict?: Record<string, string>; templates?: Array<[string, string]> }>('/api/i18n/dict')
       .then(res => {

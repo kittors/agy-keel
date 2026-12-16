@@ -55,7 +55,7 @@ export async function handleConfigAndSystemRoutes(ctx: RouteContext): Promise<bo
     const spMod = ctx.getSpotlight();
     const forceRefresh = url.searchParams.get('refresh') === '1';
     const memorySnap = memMod
-      ? (forceRefresh ? await memMod.refresh().catch(() => memMod.getSnapshot()) : memMod.getSnapshot())
+      ? ((forceRefresh || !memMod.getSnapshot()) ? await memMod.refresh().catch(() => memMod.getSnapshot()) : memMod.getSnapshot())
       : null;
     sendJson(res, 200, {
       version,

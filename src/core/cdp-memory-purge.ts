@@ -1,4 +1,5 @@
 import {
+  classifyPageTarget,
   closeCdpTarget,
   humanizePageTarget,
   isClosableWebviewTarget,
@@ -8,6 +9,9 @@ import {
   withCdpSession,
   type CdpTarget
 } from './cdp-protocol.ts';
+
+/** 系统虚拟内存（Swap）达到该阈值时，跳过主窗口全堆 STW GC，避免触发 SSD 冷页大量换入导致界面卡死。 */
+export const HIGH_SWAP_SKIP_FULL_GC_MB = 4096;
 
 export interface ClosableWebviewSummary {
   count: number;
@@ -54,83 +58,111 @@ export function summarizeClosableWebviews(targets: CdpTarget[]): ClosableWebview
   };
 }
 
+const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
+
+const IGNORED_SWEEP_URL_RE = /^(?:data:|about:|chrome:|devtools:|chrome-extension:)/i;
+
 /**
- * 彻底销毁后台僵尸网页：先释放 WebGL/Canvas 显存与 DOM，再发 CDP 关闭；
- * 若宿主拦截关闭导致靶标存活，则强制跳转 about:blank + 内存压力清扫打成空壳。
+ * 筛选可安全执行温和清扫的页面靶标：
+ * - 仅选顶层 `page`，避免对同进程子 iframe（如 about:srcdoc）重复触发 GC；
+ * - 严格排除 `keel-panel` 自身（防止释放时冻住正在旋转的 loading 面板）与 `devtools`；
+ * - 后台页面优先、Antigravity 主窗口排最后，按 URL 去重并限制上限 6 个。
+ */
+export function selectSweepTargets(targets: CdpTarget[]): CdpTarget[] {
+  const seen = new Set<string>();
+  const bg: CdpTarget[] = [];
+  const hubs: CdpTarget[] = [];
+  for (const t of targets) {
+    if (!t?.webSocketDebuggerUrl || t.type !== 'page') continue;
+    const url = String(t.url || '');
+    if (IGNORED_SWEEP_URL_RE.test(url)) continue;
+    const kind = classifyPageTarget(t);
+    if (kind === 'keel-panel' || kind === 'devtools') continue;
+    const key = t.id || normalizeWebviewDedupKey(url);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (isHubPageTarget(t)) hubs.push(t);
+    else bg.push(t);
+  }
+  return bg.concat(hubs).slice(0, 6);
+}
+
+/**
+ * 卸空被宿主拦截无法直接关闭的顽固 webview 壳：仅导航 about:blank + 温和压力提示，
+ * 不广播 critical/forciblyPurgeMemory 以免连坐共享 GPU 进程。
+ */
+async function blankStubbornWebview(target: CdpTarget): Promise<void> {
+  if (!target.webSocketDebuggerUrl) return;
+  await withCdpSession(target.webSocketDebuggerUrl, async ({ send }) => {
+    await send('Page.navigate', { url: 'about:blank' }).catch(() => {});
+    await send('Memory.simulatePressureNotification', { level: 'moderate' }).catch(() => {});
+  }, 1200).catch(() => {});
+}
+
+/**
+ * 销毁后台僵尸网页：直接关闭 target 由操作系统整块回收进程与显存，避免关闭前砸 critical 压力
+ * 连坐共享 GPU 进程；若宿主拦截关闭导致靶标存活，则轻量导航至 about:blank 卸空。
  */
 export async function purgeSingleWebviewTarget(port: number | null, target: CdpTarget): Promise<boolean> {
   if (!port || !target?.id || !isClosableWebviewTarget(target)) return false;
-
-  if (target.webSocketDebuggerUrl) {
-    await withCdpSession(target.webSocketDebuggerUrl, async ({ send }) => {
-      await send('Runtime.evaluate', {
-        expression: `(() => {
-          try {
-            document.querySelectorAll('canvas').forEach(c => {
-              try { const gl = c.getContext('webgl2') || c.getContext('webgl'); gl?.getExtension('WEBGL_lose_context')?.loseContext(); } catch {}
-              c.width = 0; c.height = 0;
-            });
-            document.querySelectorAll('img,video,iframe').forEach(n => { try { n.removeAttribute('src'); n.removeAttribute('srcset'); } catch {} });
-            if (document.body) document.body.innerHTML = '';
-          } catch {}
-        })()`,
-        returnByValue: true
-      }).catch(() => {});
-      await send('Memory.setPressureNotificationsSuppressed', { suppressed: false }).catch(() => {});
-      await send('Memory.simulatePressureNotification', { level: 'critical' }).catch(() => {});
-      await send('Memory.forciblyPurgeMemory').catch(() => {});
-    }, 1500).catch(() => {});
-  }
-
   const closed = await closeCdpTarget(port, target);
-  await new Promise(r => setTimeout(r, 120));
-
-  // 复查目标是否真的销毁；若宿主保留了 webview 壳，导航至 about:blank 彻底卸空
+  await sleep(80);
   const afterTargets = await listCdpTargets(port).catch(() => [] as CdpTarget[]);
   const stillAlive = afterTargets.find(t => t.id === target.id && isClosableWebviewTarget(t));
-  if (stillAlive && stillAlive.webSocketDebuggerUrl) {
-    await withCdpSession(stillAlive.webSocketDebuggerUrl, async ({ send }) => {
-      await send('Page.navigate', { url: 'about:blank' }).catch(() => {});
-      await send('HeapProfiler.enable').catch(() => {});
-      await send('HeapProfiler.collectGarbage').catch(() => {});
-      await send('Memory.forciblyPurgeMemory').catch(() => {});
-      await send('HeapProfiler.disable').catch(() => {});
-    }, 1500).catch(() => {});
+  if (stillAlive) {
+    await blankStubbornWebview(stillAlive);
     return true;
   }
   return closed || !stillAlive;
 }
 
 /**
- * 零刷新主界面、零中断任务的 Chromium 原生临界内存压力清扫 + 双轮 V8/Oilpan GC。
+ * 零刷新、低抖动的单页温和内存清扫：
+ * - 用 `moderate` 压力通知清理过期解码图、Blink 缓存与闲置资源（不丢弃当前在屏纹理、不冻结 GPU）；
+ * - 彻底移除 `forciblyPurgeMemory` 与双轮重复 `collectGarbage`；
+ * - 仅在 Swap 压力较低且 JS 堆确实偏高时，错峰让出主线程后最多补 1 次 `collectGarbage`；
+ * - 结束时关闭 `Performance` / `HeapProfiler` 域防止持续采样泄漏。
  */
-async function sweepTargetMemoryNonDestructive(target: CdpTarget): Promise<{ beforeJsMb: number; afterJsMb: number; beforeNodes: number; afterNodes: number }> {
-  const zero = { beforeJsMb: 0, afterJsMb: 0, beforeNodes: 0, afterNodes: 0 };
+async function sweepTargetMemoryGentle(
+  target: CdpTarget,
+  opts: { isHub: boolean; skipFullGc: boolean }
+): Promise<{ beforeJsMb: number; afterJsMb: number; beforeNodes: number; afterNodes: number; skippedGc: boolean }> {
+  const zero = { beforeJsMb: 0, afterJsMb: 0, beforeNodes: 0, afterNodes: 0, skippedGc: false };
   if (!target.webSocketDebuggerUrl) return zero;
   try {
     return await withCdpSession(target.webSocketDebuggerUrl, async ({ send }) => {
-      await send('Performance.enable');
-      const readMetrics = async () => {
-        const list = (await send<{ metrics?: Array<{ name: string; value: number }> }>('Performance.getMetrics'))?.metrics || [];
-        const map = new Map(list.map(m => [m.name, m.value]));
-        return {
-          jsMb: Number(((Number(map.get('JSHeapUsedSize')) || 0) / 1048576).toFixed(1)),
-          nodes: Math.round(Number(map.get('Nodes')) || 0)
+      let heapEnabled = false;
+      try {
+        await send('Performance.enable');
+        const readMetrics = async () => {
+          const list = (await send<{ metrics?: Array<{ name: string; value: number }> }>('Performance.getMetrics'))?.metrics || [];
+          const map = new Map(list.map(m => [m.name, m.value]));
+          return {
+            jsMb: Number(((Number(map.get('JSHeapUsedSize')) || 0) / 1048576).toFixed(1)),
+            nodes: Math.round(Number(map.get('Nodes')) || 0)
+          };
         };
-      };
-      const before = await readMetrics();
-      await send('Memory.setPressureNotificationsSuppressed', { suppressed: false }).catch(() => {});
-      await send('Memory.simulatePressureNotification', { level: 'critical' }).catch(() => {});
-      await send('HeapProfiler.enable').catch(() => {});
-      await send('HeapProfiler.collectGarbage').catch(() => {});
-      await send('Memory.forciblyPurgeMemory').catch(() => {});
-      await new Promise(r => setTimeout(r, 220));
-      await send('HeapProfiler.collectGarbage').catch(() => {});
-      await send('Memory.simulatePressureNotification', { level: 'moderate' }).catch(() => {});
-      await send('HeapProfiler.disable').catch(() => {});
-      const after = await readMetrics();
-      return { beforeJsMb: before.jsMb, afterJsMb: after.jsMb, beforeNodes: before.nodes, afterNodes: after.nodes };
-    }, 3200);
+        const before = await readMetrics();
+        await send('Memory.setPressureNotificationsSuppressed', { suppressed: false }).catch(() => {});
+        await send('Memory.simulatePressureNotification', { level: 'moderate' }).catch(() => {});
+        const gcThresholdMb = opts.isHub ? 180 : 64;
+        const shouldGc = before.jsMb >= gcThresholdMb;
+        let skippedGc = false;
+        if (shouldGc && !opts.skipFullGc) {
+          await sleep(140);
+          await send('HeapProfiler.enable').then(() => { heapEnabled = true; }).catch(() => {});
+          await send('HeapProfiler.collectGarbage').catch(() => {});
+        } else if (shouldGc && opts.skipFullGc) {
+          skippedGc = true;
+        }
+        await sleep(80);
+        const after = await readMetrics();
+        return { beforeJsMb: before.jsMb, afterJsMb: after.jsMb, beforeNodes: before.nodes, afterNodes: after.nodes, skippedGc };
+      } finally {
+        if (heapEnabled) await send('HeapProfiler.disable').catch(() => {});
+        await send('Performance.disable').catch(() => {});
+      }
+    }, 2200);
   } catch {
     return zero;
   }
@@ -139,7 +171,7 @@ async function sweepTargetMemoryNonDestructive(target: CdpTarget): Promise<{ bef
 export async function runSilentMemoryPurgeOnCdp(
   port: number | null,
   targets: CdpTarget[],
-  { includeLocalPreviews = true } = {}
+  { includeLocalPreviews = true, swapUsedMb = 0 }: { includeLocalPreviews?: boolean; swapUsedMb?: number } = {}
 ): Promise<{
   ok: boolean;
   purgedWebviews: number;
@@ -147,6 +179,7 @@ export async function runSilentMemoryPurgeOnCdp(
   sweptTargets: number;
   jsReclaimedMb: number;
   nodesReclaimed: number;
+  skippedFullGcForSwap?: boolean;
   error?: string;
 }> {
   if (!port) {
@@ -154,27 +187,47 @@ export async function runSilentMemoryPurgeOnCdp(
   }
   const closable = targets.filter(t => isClosableWebviewTarget(t) && (includeLocalPreviews || !isLocalPreviewTarget(t)));
   const purgedTitles: string[] = [];
-  for (const t of closable) {
-    if (await purgeSingleWebviewTarget(port, t)) purgedTitles.push(humanizePageTarget(t));
+  if (closable.length > 0) {
+    const closeResults = await Promise.all(closable.map(async t => ({ t, closed: await closeCdpTarget(port, t) })));
+    await sleep(100);
+    const afterClose = await listCdpTargets(port).catch(() => [] as CdpTarget[]);
+    const aliveIds = new Set(afterClose.filter(isClosableWebviewTarget).map(t => t.id));
+    for (const { t, closed } of closeResults) {
+      if (aliveIds.has(t.id)) {
+        const live = afterClose.find(x => x.id === t.id) || t;
+        await blankStubbornWebview(live);
+        purgedTitles.push(humanizePageTarget(t));
+      } else if (closed || !aliveIds.has(t.id)) {
+        purgedTitles.push(humanizePageTarget(t));
+      }
+    }
   }
 
-  // 对主窗口与剩余存活页面执行零刷新临界压力清扫 + 双轮 GC（绝不刷新、绝不断任务）
+  // 对剩余存活顶层页面（已排除 Keel 面板自身）逐个错峰温和清扫，避免并发打爆 GPU 与渲染主线程
   const latestTargets = await listCdpTargets(port).catch(() => targets);
-  const sweepList = latestTargets
-    .filter(t => t.webSocketDebuggerUrl && (isHubPageTarget(t) || t.type === 'iframe' || t.type === 'page') && !String(t.url || '').startsWith('data:'))
-    .slice(0, 12);
+  const sweepList = selectSweepTargets(latestTargets);
+  const skipFullGc = Number(swapUsedMb || 0) >= HIGH_SWAP_SKIP_FULL_GC_MB;
+  let jsReclaimedMb = 0;
+  let nodesReclaimed = 0;
+  let skippedFullGcForSwap = false;
 
-  const sweepResults = await Promise.all(sweepList.map(sweepTargetMemoryNonDestructive));
-  const jsReclaimedMb = Number(sweepResults.reduce((s, r) => s + Math.max(0, r.beforeJsMb - r.afterJsMb), 0).toFixed(1));
-  const nodesReclaimed = sweepResults.reduce((s, r) => s + Math.max(0, r.beforeNodes - r.afterNodes), 0);
+  for (let i = 0; i < sweepList.length; i++) {
+    if (i > 0) await sleep(160);
+    const target = sweepList[i];
+    const res = await sweepTargetMemoryGentle(target, { isHub: isHubPageTarget(target), skipFullGc });
+    jsReclaimedMb += Math.max(0, res.beforeJsMb - res.afterJsMb);
+    nodesReclaimed += Math.max(0, res.beforeNodes - res.afterNodes);
+    if (res.skippedGc) skippedFullGcForSwap = true;
+  }
 
   return {
     ok: true,
     purgedWebviews: purgedTitles.length,
     purgedTitles,
     sweptTargets: sweepList.length,
-    jsReclaimedMb,
-    nodesReclaimed
+    jsReclaimedMb: Number(jsReclaimedMb.toFixed(1)),
+    nodesReclaimed,
+    skippedFullGcForSwap
   };
 }
 

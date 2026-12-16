@@ -1,10 +1,14 @@
 import type { KeelClientApi } from '../types.d.ts';
+import type { HostStoreActivity } from './host-store.ts';
 
 export const SP_EXT_ATTR = 'data-agy-ext-root';
 export const SP_STYLE_ID = 'agy-keel-spotlight-css';
 export const SP_DOCK_TEST_ID = 'agy-keel-active-dock';
 export const SP_COMPLETED_STORAGE_KEY = 'agy-keel-spotlight:completed:v1';
+export const SP_ACKED_STORAGE_KEY = 'agy-keel-spotlight:acked:v1';
 export const SP_DOCK_COLLAPSED_KEY = 'agy-keel-spotlight:dock-collapsed:v1';
+export const SP_DOCK_FILTER_KEY = 'agy-keel-spotlight:dock-filter:v1';
+export type SpotlightDockFilter = 'all' | 'todo' | 'running';
 export const SP_IDLE_GRACE_MS = 3500;
 export const SP_COMPLETED_TTL_MS = 30 * 60 * 1000;
 export const SP_FOCUSED_COMPLETED_HOLD_MS = 6000;
@@ -48,6 +52,8 @@ export interface SpotlightSession {
   lastTurnDurationMs?: number | null;
   updatedAtMs?: number | null;
   lastActivityAtMs?: number | null;
+  backgroundTasks?: number;
+  subagents?: number;
   telemetry?: SpotlightTelemetry | null;
   nativeAgeEl?: Element | null;
 }
@@ -97,6 +103,8 @@ export interface SpotlightRuntime {
   dockPopoverOpenTimer: ReturnType<typeof setTimeout> | null;
   dockPopoverCloseTimer: ReturnType<typeof setTimeout> | null;
   dockCollapsed: boolean;
+  dockFilter: SpotlightDockFilter;
+  dockUserToggled: boolean;
   lastDockItems: SpotlightSession[];
   hoverCard: HTMLElement | null;
   hoveredRow: Element | null;
@@ -112,6 +120,10 @@ export interface SpotlightRuntime {
   syncScheduled: boolean;
   destroyed: boolean;
   scheduleSync: () => void;
+  syncDock: (resolvedById: Map<string, SpotlightSession>, hostActiveMap: Map<string, HostStoreActivity>, nowMs: number, cfg: SpotlightCfg) => void;
+  removeDock: () => void;
+  syncFilter: (resolvedById: Map<string, SpotlightSession>, hostActiveMap: Map<string, HostStoreActivity>, nowMs: number, cfg: SpotlightCfg) => void;
+  removeFilter: () => void;
   hideDockPopover: (immediate?: boolean) => void;
   hideHoverCard: () => void;
   renderHoverCard: (row: Element, sessionId: string) => void;
@@ -144,6 +156,8 @@ export const spRt: SpotlightRuntime = {
   dockPopoverOpenTimer: null,
   dockPopoverCloseTimer: null,
   dockCollapsed: false,
+  dockFilter: 'all',
+  dockUserToggled: false,
   lastDockItems: [],
   hoverCard: null,
   hoveredRow: null,
@@ -159,6 +173,10 @@ export const spRt: SpotlightRuntime = {
   syncScheduled: false,
   destroyed: false,
   scheduleSync: () => {},
+  syncDock: () => {},
+  removeDock: () => {},
+  syncFilter: () => {},
+  removeFilter: () => {},
   hideDockPopover: () => {},
   hideHoverCard: () => {},
   renderHoverCard: () => {},
@@ -200,6 +218,16 @@ export function spGetCfg(): SpotlightCfg {
 
 export function spLoadPersistedCompleted(): void {
   try {
+    const rawAck = sessionStorage.getItem(SP_ACKED_STORAGE_KEY);
+    if (rawAck) {
+      const parsedAck = JSON.parse(rawAck) as Record<string, number>;
+      const nowMs = Date.now();
+      for (const [id, ts] of Object.entries(parsedAck || {})) {
+        if (id && Number.isFinite(ts) && nowMs - ts <= 24 * 60 * 60 * 1000) spRt.ackedCompletedAt.set(id, ts);
+      }
+    }
+  } catch {}
+  try {
     const raw = sessionStorage.getItem(SP_COMPLETED_STORAGE_KEY);
     if (!raw) return;
     const parsed = JSON.parse(raw) as Record<string, Partial<CompletedSessionEntry>>;
@@ -208,6 +236,7 @@ export function spLoadPersistedCompleted(): void {
     for (const [id, entry] of Object.entries(parsed)) {
       if (!id || !entry || !Number.isFinite(entry.completedAtMs)) continue;
       if (nowMs - (entry.completedAtMs as number) > SP_COMPLETED_TTL_MS) continue;
+      if ((spRt.ackedCompletedAt.get(id) || 0) >= (entry.completedAtMs as number)) continue;
       spRt.completedSessions.set(id, {
         completedAtMs: entry.completedAtMs as number,
         durationMs: Number.isFinite(entry.durationMs) ? (entry.durationMs as number) : null,
@@ -215,6 +244,14 @@ export function spLoadPersistedCompleted(): void {
         completedOnBlur: Boolean(entry.completedOnBlur)
       });
     }
+  } catch {}
+}
+
+export function spPersistAcked(): void {
+  try {
+    const payload: Record<string, number> = {};
+    for (const [id, ts] of spRt.ackedCompletedAt.entries()) payload[id] = ts;
+    sessionStorage.setItem(SP_ACKED_STORAGE_KEY, JSON.stringify(payload));
   } catch {}
 }
 
@@ -230,13 +267,28 @@ export function spAcknowledgeCompleted(id: string, nowMs = Date.now()): void {
   if (!id) return;
   const existing = spRt.completedSessions.get(id);
   const fromBackend = spRt.sessionMap.get(id);
-  spRt.ackedCompletedAt.set(id, Math.max(existing?.completedAtMs || 0, fromBackend?.completedAtMs || 0, nowMs));
+  spRt.ackedCompletedAt.set(id, Math.max(existing?.completedAtMs || 0, fromBackend?.completedAtMs || 0, fromBackend?.updatedAtMs || 0, nowMs));
+  spPersistAcked();
   if (spRt.completedSessions.delete(id)) spPersistCompleted();
   spRt.api?.apiFetch('/api/spotlight/ack', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ id })
   });
+}
+
+export function spAcknowledgeAllCompleted(ids: string[], nowMs = Date.now()): void {
+  for (const id of ids) {
+    if (!id) continue;
+    const existing = spRt.completedSessions.get(id);
+    const fromBackend = spRt.sessionMap.get(id);
+    spRt.ackedCompletedAt.set(id, Math.max(existing?.completedAtMs || 0, fromBackend?.completedAtMs || 0, fromBackend?.updatedAtMs || 0, nowMs));
+    spRt.completedSessions.delete(id);
+  }
+  spPersistAcked();
+  spPersistCompleted();
+  spRt.api?.apiFetch('/api/spotlight/ack-all', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  spRt.scheduleSync();
 }
 
 export function spMarkSessionCompleted(
@@ -269,7 +321,16 @@ export function spMarkSessionCompleted(
 
 export function spSetDockCollapsed(next: boolean): void {
   spRt.dockCollapsed = Boolean(next);
+  spRt.dockUserToggled = true;
   try { localStorage.setItem(SP_DOCK_COLLAPSED_KEY, String(spRt.dockCollapsed)); } catch {}
   if (!spRt.dockCollapsed) spRt.hideDockPopover(true);
+  spRt.scheduleSync();
+}
+
+export function spSetDockFilter(next: SpotlightDockFilter): void {
+  const safe: SpotlightDockFilter = next === 'todo' || next === 'running' ? next : 'all';
+  if (spRt.dockFilter === safe) return;
+  spRt.dockFilter = safe;
+  try { localStorage.setItem(SP_DOCK_FILTER_KEY, safe); } catch {}
   spRt.scheduleSync();
 }

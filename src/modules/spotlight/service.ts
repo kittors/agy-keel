@@ -2,6 +2,7 @@ import { isHubPageTarget, withCdpSession, type SharedCdpHub } from '../../core/c
 import { ANTIGRAVITY_DIR } from '../../core/paths.ts';
 import type { ConfigStore } from '../../types/config.ts';
 import { createSessionTracker, type TrackerTelemetryBridge } from './session-tracker.ts';
+import { readConversationTaskProgress, type TaskProgressSnapshot } from './task-progress.ts';
 
 export function createSpotlightModule({
   configStore,
@@ -81,6 +82,22 @@ export function createSpotlightModule({
     },
     acknowledgeCompleted(id: string) {
       tracker?.acknowledgeCompleted(id);
+    },
+    acknowledgeAllCompleted(): number {
+      return tracker?.acknowledgeAllCompleted() || 0;
+    },
+    getTaskProgress(id: string): TaskProgressSnapshot | null {
+      const cfg = configStore.get();
+      const lang = cfg.language === 'en-US' ? 'en-US' : 'zh-CN';
+      const liveSession = latest.sessions.find(s => s.id === id) || null;
+      const telemetry = (getTelemetryStore?.()?.getSessionSummary?.(id) as Record<string, unknown> | null) || null;
+      return readConversationTaskProgress({
+        appDataDir: ANTIGRAVITY_DIR,
+        conversationId: id,
+        lang,
+        liveSession,
+        telemetry
+      });
     },
     getSnapshot: () => latest,
     getActiveDockItems() {

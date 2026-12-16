@@ -80,8 +80,8 @@ export function renderAuxProcessesCss(): string {
       .keel-toast {
         position: fixed; left: 50%; bottom: 18px; z-index: 9999;
         display: inline-flex; align-items: center; gap: 7px;
-        max-width: calc(100vw - 28px);
-        padding: 8px 14px; border-radius: var(--sn-r-full);
+        max-width: min(520px, calc(100vw - 40px));
+        padding: 8px 14px; border-radius: 14px;
         background: var(--sn-overlay);
         -webkit-backdrop-filter: blur(22px) saturate(180%); backdrop-filter: blur(22px) saturate(180%);
         box-shadow: var(--sn-menu-shadow), inset 0 0 0 1px var(--sn-line);
@@ -99,7 +99,7 @@ export function renderAuxProcessesCss(): string {
       .keel-toast[data-tone="ok"] .keel-toast-dot { background: var(--sn-success); }
       .keel-toast[data-tone="err"] .keel-toast-dot { background: var(--sn-danger); }
       .keel-toast[data-tone="warn"] .keel-toast-dot { background: var(--sn-warning); }
-      .keel-toast-msg { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .keel-toast-msg { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; word-break: break-word; line-height: 1.4; }
 
       .keel-proc-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
       .keel-sg-stack { display: flex; flex-direction: column; gap: 18px; }

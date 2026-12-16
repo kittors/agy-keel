@@ -64,7 +64,7 @@ export function renderHoverCard(row: Element, sessionId: string): void {
   const cfg = spGetCfg();
   if (!cfg.enabled || !cfg.showHoverCard || !row || !sessionId) { hideHoverCard(); return; }
   const nowMs = Date.now();
-  const isDockRow = Boolean(row.classList?.contains('agy-sp-dock-item'));
+  const isDockRow = Boolean(row.classList?.contains('agy-sp-dock-item') || row.classList?.contains('keel-pf-item'));
   const indicator = isDockRow ? null : findNativeActivityIndicator(row);
   const session = isDockRow
     ? (spRt.lastDockItems.find(it => it.id === sessionId) || resolveRowSession(row, sessionId, nowMs, null, cfg))

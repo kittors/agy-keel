@@ -348,6 +348,8 @@ export function recordQuotaSampleBatch(
       bucketId: e.bucketId,
       epochId,
       reboundAtMs: resetShifted ? null : reboundAtMs,
+      lastReadyCapTokens: prev?.lastReadyCapTokens ?? null,
+      lastReadyCapCostUsd: prev?.lastReadyCapCostUsd ?? null,
       checkpoints
     };
     if (!prev || prev.lastFraction !== nextSample.lastFraction || prev.resetTimeMs !== nextSample.resetTimeMs) dirty = true;

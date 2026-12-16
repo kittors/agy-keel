@@ -1,380 +1,283 @@
 import type { HostStoreActivity } from './host-store.ts';
-import { spBuildHostStoreDockSession } from './host-store.ts';
 import type { SpotlightCfg, SpotlightSession } from './state.ts';
-import { SP_COMPLETED_TTL_MS, SP_DOCK_TEST_ID, SP_EXT_ATTR, SP_REFOCUS_COMPLETED_HOLD_MS, spAcknowledgeCompleted, spGetCfg, spGetCurrentConversationId, spIsWindowFocused, spMarkSessionCompleted, spPersistCompleted, spRt, spSetDockCollapsed } from './state.ts';
-import { spCopyText, spFormatCompact } from './utils.ts';
+import { buildDockItemNode, dockMakeSvg, dockMk, SP_DOCK_EXT_ATTR, updateDockItemNode } from './dock-item.ts';
+import { buildSpotlightDockStyles, SP_DOCK_STYLE_ID } from './dock-styles.ts';
 
-function findDockMountAnchor(): { parent: Element; before: ChildNode | null } | null {
-  const nav = document.querySelector('[data-testid="sidebar-navigation-items"]');
-  const link = document.querySelector('a[href="/customizations"],[data-testid="plugins-button"]');
-  if (link?.parentElement) {
-    let row: Element = link;
-    let p: Element | null = link.parentElement;
-    if (nav?.contains(link)) {
-      while (p && p !== nav) { row = p; p = p.parentElement; }
-    } else {
-      for (let i = 0; i < 4 && p?.parentElement; i++) {
-        const cs = getComputedStyle(p);
-        if (!/flex$/.test(cs.display) || cs.flexDirection.startsWith('column')) break;
-        row = p;
-        p = p.parentElement;
-      }
-    }
-    if (p) {
-      let after: Element = row;
-      for (let c = row.nextElementSibling; c; c = c.nextElementSibling) {
-        if (c === spRt.dockEl || c.getAttribute?.(SP_EXT_ATTR) === spRt.extId) continue;
-        const h = c.getAttribute?.('href') || c.querySelector?.('a[href]')?.getAttribute?.('href') || '';
-        if (h === '/powertools' || h === '/automations' || c.getAttribute?.('data-agy-powertools-root') === 'management') {
-          after = c;
-          continue;
-        }
-        break;
-      }
-      return { parent: p, before: after.nextSibling || null };
-    }
-  }
-  if (nav) return { parent: nav, before: null };
-  const sb = document.querySelector('[data-testid="sidebar"],aside,nav');
-  return sb ? { parent: sb, before: sb.firstChild || null } : null;
-}
+const dockApi = typeof window !== 'undefined' ? window.__AGY_KEEL__ : undefined;
+if (dockApi) {
+  const SP_DOCK_TEST_ID = 'agy-keel-active-dock';
+  const getBridge = () => dockApi.spotlightBridge;
 
-function makeEl<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  node.className = cls;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
-
-function buildDockShell(): { headBtn: HTMLButtonElement; listEl: HTMLElement } {
-  const headBtn = makeEl('button', 'agy-sp-dock-head');
-  headBtn.type = 'button';
-  headBtn.setAttribute('data-testid', 'agy-sp-dock-toggle');
-
-  const headLeft = makeEl('span', 'agy-sp-dock-head-left');
-  const iconWrap = makeEl('span', 'agy-sp-dock-icon');
-  iconWrap.appendChild(createDockSvg(15, 15, '0 0 24 24', [['polyline', { points: '22 12 18 12 15 20 9 4 6 12 2 12' }]]));
-  headLeft.append(iconWrap, makeEl('span', 'agy-sp-dock-label'));
-
-  const headRight = makeEl('span', 'agy-sp-dock-head-right');
-  const chevWrap = makeEl('span', 'agy-sp-dock-chevron');
-  chevWrap.appendChild(createDockSvg(13, 13, '0 0 24 24', [['polyline', { points: '6 9 12 15 18 9' }]]));
-  headRight.append(makeEl('span', 'agy-sp-dock-counts'), chevWrap);
-  headBtn.append(headLeft, headRight);
-
-  headBtn.addEventListener('click', event => {
-    event.preventDefault();
-    event.stopPropagation();
-    hideDockPopover(true);
-    spSetDockCollapsed(!spRt.dockCollapsed);
-  });
-  headBtn.addEventListener('pointerenter', () => {
-    if (spRt.dockCollapsed && spRt.lastDockItems.length > 0) scheduleOpenDockPopover(headBtn);
-  });
-  headBtn.addEventListener('pointerleave', () => {
-    if (spRt.dockCollapsed) scheduleHideDockPopover();
-  });
-
-  const collapseWrap = makeEl('div', 'agy-sp-dock-collapse');
-  const collapseInner = makeEl('div', 'agy-sp-dock-collapse-inner');
-  const listEl = makeEl('div', 'agy-sp-dock-list');
-  collapseInner.appendChild(listEl);
-  collapseWrap.appendChild(collapseInner);
-  spRt.dockEl!.textContent = '';
-  spRt.dockEl!.append(headBtn, collapseWrap);
-  return { headBtn, listEl };
-}
-
-function createDockSvg(w: number, h: number, viewBox: string, shapes: Array<[string, Record<string, string>]>): SVGSVGElement {
-  const NS = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(NS, 'svg');
-  svg.setAttribute('width', String(w));
-  svg.setAttribute('height', String(h));
-  svg.setAttribute('viewBox', viewBox);
-  svg.setAttribute('fill', 'none');
-  svg.setAttribute('stroke', 'currentColor');
-  svg.setAttribute('stroke-width', '1.8');
-  svg.setAttribute('stroke-linecap', 'round');
-  svg.setAttribute('stroke-linejoin', 'round');
-  svg.setAttribute('aria-hidden', 'true');
-  for (const [tag, attrs] of shapes) {
-    const node = document.createElementNS(NS, tag);
-    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
-    svg.appendChild(node);
-  }
-  return svg;
-}
-
-function ensureDockPopover(): HTMLElement {
-  if (spRt.dockPopover && spRt.dockPopover.isConnected) return spRt.dockPopover;
-  spRt.dockPopover = document.createElement('div');
-  spRt.dockPopover.className = 'agy-sp-dock-popover';
-  spRt.dockPopover.setAttribute(SP_EXT_ATTR, spRt.extId);
-  spRt.dockPopover.setAttribute('aria-hidden', 'true');
-  spRt.dockPopover.addEventListener('pointerenter', () => {
-    if (spRt.dockPopoverCloseTimer) { clearTimeout(spRt.dockPopoverCloseTimer); spRt.dockPopoverCloseTimer = null; }
-  });
-  spRt.dockPopover.addEventListener('pointerleave', () => scheduleHideDockPopover());
-  document.body?.appendChild(spRt.dockPopover);
-  return spRt.dockPopover;
-}
-
-export function hideDockPopover(immediate = false): void {
-  if (spRt.dockPopoverOpenTimer) { clearTimeout(spRt.dockPopoverOpenTimer); spRt.dockPopoverOpenTimer = null; }
-  if (spRt.dockPopoverCloseTimer) { clearTimeout(spRt.dockPopoverCloseTimer); spRt.dockPopoverCloseTimer = null; }
-  if (!spRt.dockPopover) return;
-  spRt.dockPopover.setAttribute('data-open', 'false');
-  spRt.dockPopover.setAttribute('aria-hidden', 'true');
-  if (immediate) return;
-}
-spRt.hideDockPopover = hideDockPopover;
-
-function scheduleOpenDockPopover(anchor: Element): void {
-  if (!spGetCfg().showDockPopover) return;
-  if (spRt.dockPopoverCloseTimer) { clearTimeout(spRt.dockPopoverCloseTimer); spRt.dockPopoverCloseTimer = null; }
-  if (spRt.dockPopoverOpenTimer) clearTimeout(spRt.dockPopoverOpenTimer);
-  spRt.dockPopoverOpenTimer = setTimeout(() => {
-    spRt.dockPopoverOpenTimer = null;
-    if (spRt.dockCollapsed && anchor?.isConnected && spRt.lastDockItems.length > 0) {
-      openDockPopover(anchor, spRt.lastDockItems, Date.now());
-    }
-  }, 120);
-}
-
-function scheduleHideDockPopover(): void {
-  if (spRt.dockPopoverOpenTimer) { clearTimeout(spRt.dockPopoverOpenTimer); spRt.dockPopoverOpenTimer = null; }
-  if (spRt.dockPopoverCloseTimer) clearTimeout(spRt.dockPopoverCloseTimer);
-  spRt.dockPopoverCloseTimer = setTimeout(() => { spRt.dockPopoverCloseTimer = null; hideDockPopover(true); }, 180);
-}
-
-function updateDockItemEl(el: Element, item: SpotlightSession, nowMs: number, currentId: string, showInlineTimer: boolean): void {
-  if (el.getAttribute('data-status') !== item.status) el.setAttribute('data-status', item.status);
-  if (currentId && currentId === item.id) {
-    if (el.getAttribute('data-current') !== 'true') el.setAttribute('data-current', 'true');
-  } else if (el.hasAttribute('data-current')) {
-    el.removeAttribute('data-current');
-  }
-  const titleEl = el.querySelector('.agy-sp-dock-item-title');
-  const nextTitle = item.title || item.id;
-  if (titleEl && titleEl.textContent !== nextTitle) titleEl.textContent = nextTitle;
-
-  let timeText = '';
-  if (item.status === 'completed') {
-    timeText = typeof item.lastTurnDurationMs === 'number' && Number.isFinite(item.lastTurnDurationMs) && item.lastTurnDurationMs >= 0
-      ? `✓ ${spFormatCompact(item.lastTurnDurationMs)}`
-      : '✓';
-  } else if (item.status === 'waiting') {
-    timeText = spFormatCompact(Math.max(0, item.pausedElapsedMs || 0));
-  } else if (item.activeTurnStartedAtMs) {
-    timeText = spFormatCompact(Math.max(0, nowMs - item.activeTurnStartedAtMs));
-  }
-
-  let timeEl = el.querySelector('.agy-sp-dock-item-time');
-  if (timeText && showInlineTimer) {
-    if (!timeEl) {
-      timeEl = document.createElement('span');
-      timeEl.className = 'agy-sp-dock-item-time';
-      el.appendChild(timeEl);
-    }
-    if (timeEl.textContent !== timeText) timeEl.textContent = timeText;
-  } else if (timeEl) {
-    timeEl.remove();
-  }
-}
-
-function buildDockItemEl(item: SpotlightSession, nowMs: number, currentId: string, showInlineTimer: boolean): HTMLAnchorElement {
-  const el = makeEl('a', 'agy-sp-dock-item');
-  el.setAttribute(SP_EXT_ATTR, spRt.extId);
-  el.setAttribute('href', `/c/${encodeURIComponent(item.id)}`);
-  el.setAttribute('data-conversation-id', item.id);
-  const dotEl = makeEl('span', 'agy-sp-dock-dot');
-  dotEl.setAttribute('aria-hidden', 'true');
-  el.append(dotEl, makeEl('span', 'agy-sp-dock-item-title'));
-  updateDockItemEl(el, item, nowMs, currentId, showInlineTimer);
-  el.addEventListener('click', event => {
-    event.preventDefault();
-    event.stopPropagation();
-    spRt.navigateToConversation(item.id);
-  });
-  return el;
-}
-
-function reconcileDockList(listEl: Element, items: SpotlightSession[], nowMs: number, currentId: string, showInlineTimer: boolean): void {
-  const existingById = new Map<string, Element>();
-  for (const child of [...(listEl.children || [])]) {
-    const cid = child.getAttribute?.('data-conversation-id');
-    if (cid) existingById.set(cid, child);
-    else child.remove();
-  }
-  const nextIds = new Set(items.map(it => it.id));
-  for (const [cid, node] of existingById.entries()) {
-    if (!nextIds.has(cid)) { node.remove(); existingById.delete(cid); }
-  }
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i];
-    let node = existingById.get(item.id);
-    if (node) updateDockItemEl(node, item, nowMs, currentId, showInlineTimer);
-    else node = buildDockItemEl(item, nowMs, currentId, showInlineTimer);
-    const curAtIdx = listEl.children?.[i] || null;
-    if (curAtIdx !== node) listEl.insertBefore(node, curAtIdx);
-  }
-}
-
-function openDockPopover(anchor: Element, items: SpotlightSession[], nowMs: number): void {
-  const cfg = spGetCfg();
-  if (!spRt.dockCollapsed || !cfg.showDockPopover || !anchor || !items.length) { hideDockPopover(true); return; }
-  if (spRt.dockPopoverCloseTimer) { clearTimeout(spRt.dockPopoverCloseTimer); spRt.dockPopoverCloseTimer = null; }
-  const pop = ensureDockPopover();
-  const t = spCopyText(cfg.isEn);
-  const currentId = spGetCurrentConversationId();
-  pop.textContent = '';
-
-  const head = makeEl('div', 'agy-sp-dock-popover-head');
-  head.append(makeEl('span', '', `${t.dockTitle} (${items.length})`), makeEl('span', '', t.dockPopoverTip));
-  const list = makeEl('div', 'agy-sp-dock-popover-list');
-  for (const item of items) list.appendChild(buildDockItemEl(item, nowMs, currentId, cfg.showInlineTimer));
-  pop.append(head, list);
-
-  const rect = anchor.getBoundingClientRect();
-  const sidebarRect = anchor.closest('aside, nav, [data-testid="sidebar"]')?.getBoundingClientRect() || rect;
-  const vw = Math.max(320, window.innerWidth || 1280);
-  const vh = Math.max(240, window.innerHeight || 800);
-  const pw = Math.max(220, pop.offsetWidth || 268);
-  const ph = Math.max(64, pop.offsetHeight || 160);
-  const left = Math.max(10, Math.min(vw - pw - 10, Math.max(rect.right, sidebarRect.right) + 10));
-  const top = Math.max(10, Math.min(vh - ph - 10, rect.top - 4));
-  pop.style.left = `${Math.round(left)}px`;
-  pop.style.top = `${Math.round(top)}px`;
-  pop.setAttribute('data-open', 'true');
-  pop.setAttribute('aria-hidden', 'false');
-}
-
-export function removeDock(): void {
-  hideDockPopover(true);
-  if (spRt.dockEl) { spRt.dockEl.remove(); spRt.dockEl = null; }
-  spRt.lastDockItems = [];
-  spRt.dockEmptySinceMs = 0;
-  spRt.dockOrderTime.clear();
-}
-
-function collectDockSessions(resolvedById: Map<string, SpotlightSession>, hostActiveMap: Map<string, HostStoreActivity>, nowMs: number, cfg: SpotlightCfg): SpotlightSession[] {
-  const merged = new Map<string, SpotlightSession>();
-  const currentId = spGetCurrentConversationId();
-  const focused = spIsWindowFocused();
-  for (const [id, session] of resolvedById.entries()) {
-    if (['waiting', 'running', 'cancelling', 'completed'].includes(session.status)) merged.set(id, session);
-  }
-  for (const [id, entry] of hostActiveMap.entries()) {
-    if (merged.has(id)) continue;
-    merged.set(id, spBuildHostStoreDockSession(entry, spRt.sessionMap.get(id) || null, nowMs));
-  }
-  for (const [id, item] of spRt.sessionMap.entries()) {
-    if (resolvedById.has(id) || merged.has(id)) continue;
-    const isBackendActive = ['waiting', 'running', 'cancelling'].includes(item.status);
-    if (isBackendActive) {
-      const backendTrusted = item.runStateSource === 'api' || item.status === 'waiting' || item.activityKind === 'subagent';
-      const idleObservedUpdatedAt = spRt.domIdleObservedAt.get(id);
-      if (!backendTrusted && idleObservedUpdatedAt !== undefined) {
-        if ((item.updatedAtMs || 0) <= idleObservedUpdatedAt) continue;
-        spRt.domIdleObservedAt.delete(id);
-      }
-      merged.set(id, item);
-      continue;
-    }
-    if (cfg.highlightCompleted) {
-      if (typeof item.completedAtMs === 'number' && Number.isFinite(item.completedAtMs)) {
-        spMarkSessionCompleted(id, { completedAtMs: item.completedAtMs, durationMs: item.lastTurnDurationMs, nowMs });
-      }
-      const comp = spRt.completedSessions.get(id);
-      if (comp) {
-        const expired = (nowMs - comp.completedAtMs > SP_COMPLETED_TTL_MS)
-          || (comp.autoClearAtMs !== null && Number.isFinite(comp.autoClearAtMs) && nowMs >= comp.autoClearAtMs);
-        if (expired) {
-          spAcknowledgeCompleted(id, nowMs);
-        } else if (currentId && currentId === id && focused && comp.completedOnBlur) {
-          comp.completedOnBlur = false;
-          comp.autoClearAtMs = nowMs + SP_REFOCUS_COMPLETED_HOLD_MS;
-          spPersistCompleted();
-          merged.set(id, { ...item, status: 'completed', completedAtMs: comp.completedAtMs, lastTurnDurationMs: item.lastTurnDurationMs ?? comp.durationMs ?? null });
-        } else if (currentId && currentId === id && focused && (comp.autoClearAtMs === null || !Number.isFinite(comp.autoClearAtMs))) {
-          spAcknowledgeCompleted(id, nowMs);
-        } else {
-          merged.set(id, { ...item, status: 'completed', completedAtMs: comp.completedAtMs, lastTurnDurationMs: item.lastTurnDurationMs ?? comp.durationMs ?? null });
+  const findMountAnchor = (): { parent: Element; before: ChildNode | null } | null => {
+    const rt = getBridge()?.rt;
+    const nav = document.querySelector('[data-testid="sidebar-navigation-items"]');
+    const link = document.querySelector('a[href="/customizations"],[data-testid="plugins-button"]');
+    if (link?.parentElement) {
+      let row: Element = link;
+      let p: Element | null = link.parentElement;
+      if (nav?.contains(link)) {
+        while (p && p !== nav) { row = p; p = p.parentElement; }
+      } else {
+        for (let i = 0; i < 4 && p?.parentElement; i++) {
+          const cs = getComputedStyle(p);
+          if (!/flex$/.test(cs.display) || cs.flexDirection.startsWith('column')) break;
+          row = p;
+          p = p.parentElement;
         }
       }
+      if (p) {
+        let after: Element = row;
+        for (let c = row.nextElementSibling; c; c = c.nextElementSibling) {
+          if (c === rt?.dockEl || c.getAttribute?.(SP_DOCK_EXT_ATTR) === rt?.extId) continue;
+          const h = c.getAttribute?.('href') || c.querySelector?.('a[href]')?.getAttribute?.('href') || '';
+          if (h === '/powertools' || h === '/automations' || c.getAttribute?.('data-agy-powertools-root') === 'management') {
+            after = c;
+            continue;
+          }
+          break;
+        }
+        return { parent: p, before: after.nextSibling || null };
+      }
     }
-  }
-  for (const id of [...spRt.dockOrderTime.keys()]) if (!merged.has(id)) spRt.dockOrderTime.delete(id);
-  for (const [id, item] of merged.entries()) {
-    if (!spRt.dockOrderTime.has(id)) {
-      spRt.dockOrderTime.set(id, item.completedAtMs || item.activeTurnStartedAtMs || item.updatedAtMs || nowMs);
+    if (nav) return { parent: nav, before: null };
+    const sb = document.querySelector('[data-testid="sidebar"],aside,nav');
+    return sb ? { parent: sb, before: sb.firstChild || null } : null;
+  };
+
+  const hidePopover = (): void => {
+    const rt = getBridge()?.rt;
+    if (!rt) return;
+    if (rt.dockPopoverOpenTimer) { clearTimeout(rt.dockPopoverOpenTimer); rt.dockPopoverOpenTimer = null; }
+    if (rt.dockPopoverCloseTimer) { clearTimeout(rt.dockPopoverCloseTimer); rt.dockPopoverCloseTimer = null; }
+    if (!rt.dockPopover) return;
+    rt.dockPopover.setAttribute('data-open', 'false');
+    rt.dockPopover.setAttribute('aria-hidden', 'true');
+  };
+
+  const scheduleHidePopover = (): void => {
+    const rt = getBridge()?.rt;
+    if (!rt) return;
+    if (rt.dockPopoverOpenTimer) { clearTimeout(rt.dockPopoverOpenTimer); rt.dockPopoverOpenTimer = null; }
+    if (rt.dockPopoverCloseTimer) clearTimeout(rt.dockPopoverCloseTimer);
+    rt.dockPopoverCloseTimer = setTimeout(() => { rt.dockPopoverCloseTimer = null; hidePopover(); }, 180);
+  };
+
+  const ensurePopover = (): HTMLElement => {
+    const rt = getBridge()!.rt;
+    if (rt.dockPopover && rt.dockPopover.isConnected) return rt.dockPopover;
+    const pop = dockMk('div', 'agy-sp-dock-popover');
+    pop.setAttribute(SP_DOCK_EXT_ATTR, rt.extId);
+    pop.setAttribute('aria-hidden', 'true');
+    pop.addEventListener('pointerenter', () => {
+      if (rt.dockPopoverCloseTimer) { clearTimeout(rt.dockPopoverCloseTimer); rt.dockPopoverCloseTimer = null; }
+    });
+    pop.addEventListener('pointerleave', scheduleHidePopover);
+    document.body?.appendChild(pop);
+    rt.dockPopover = pop;
+    return pop;
+  };
+
+  const openPopover = (anchor: Element, items: SpotlightSession[], nowMs: number): void => {
+    const br = getBridge();
+    if (!br) return;
+    const cfg = br.getCfg();
+    if (!br.rt.dockCollapsed || !cfg.showDockPopover || !anchor || !items.length) { hidePopover(); return; }
+    if (br.rt.dockPopoverCloseTimer) { clearTimeout(br.rt.dockPopoverCloseTimer); br.rt.dockPopoverCloseTimer = null; }
+    const pop = ensurePopover();
+    const t = br.copyText(cfg.isEn);
+    const curId = br.getCurrentId();
+    let head = pop.querySelector<HTMLElement>('.agy-sp-dock-popover-head');
+    let list = pop.querySelector<HTMLElement>('.agy-sp-dock-popover-list');
+    if (!head || !list) {
+      pop.textContent = '';
+      head = dockMk('div', 'agy-sp-dock-popover-head');
+      head.append(dockMk('span', 'agy-sp-dock-pop-t'), dockMk('span', 'agy-sp-dock-pop-tip'));
+      list = dockMk('div', 'agy-sp-dock-popover-list');
+      pop.append(head, list);
     }
-  }
-  const rank = (s: string): number => (s === 'waiting' ? 0 : s === 'running' ? 1 : s === 'cancelling' ? 2 : 3);
-  return [...merged.values()].sort((a, b) => {
-    const diff = rank(a.status) - rank(b.status);
-    if (diff !== 0) return diff;
-    const tDiff = (spRt.dockOrderTime.get(b.id) || 0) - (spRt.dockOrderTime.get(a.id) || 0);
-    return tDiff !== 0 ? tDiff : a.id.localeCompare(b.id);
+    const tEl = head.firstElementChild;
+    const tipEl = head.lastElementChild;
+    const nextT = `${t.dockTitle} (${items.length})`;
+    if (tEl && tEl.textContent !== nextT) tEl.textContent = nextT;
+    if (tipEl && tipEl.textContent !== t.dockPopoverTip) tipEl.textContent = t.dockPopoverTip;
+    reconcileList(list, items, nowMs, curId, cfg);
+
+    const rect = anchor.getBoundingClientRect();
+    const sbRect = anchor.closest('aside, nav, [data-testid="sidebar"]')?.getBoundingClientRect() || rect;
+    const left = Math.max(10, Math.min(Math.max(320, innerWidth) - Math.max(230, pop.offsetWidth || 274) - 10, Math.max(rect.right, sbRect.right) + 10));
+    const top = Math.max(10, Math.min(Math.max(240, innerHeight) - Math.max(64, pop.offsetHeight || 160) - 10, rect.top));
+    pop.style.left = `${Math.round(left)}px`;
+    pop.style.top = `${Math.round(top)}px`;
+    pop.setAttribute('data-open', 'true');
+    pop.setAttribute('aria-hidden', 'false');
+  };
+
+  const syncDockFade = (el: HTMLElement | null): void => {
+    if (!el) return;
+    const ov = el.scrollHeight - el.clientHeight > 3;
+    const top = ov && el.scrollTop > 2;
+    const bot = ov && el.scrollTop + el.clientHeight < el.scrollHeight - 2;
+    const val = top && bot ? 'both' : (top ? 'top' : (bot ? 'bottom' : ''));
+    if (val) {
+      if (el.getAttribute('data-keel-fade') !== val) el.setAttribute('data-keel-fade', val);
+    } else if (el.hasAttribute('data-keel-fade')) {
+      el.removeAttribute('data-keel-fade');
+    }
+  };
+
+  const buildShell = (): { headBtn: HTMLButtonElement; listEl: HTMLElement } => {
+    const br = getBridge()!;
+    const headBtn = dockMk('button', 'agy-sp-dock-head');
+    headBtn.type = 'button';
+    headBtn.setAttribute('data-testid', 'agy-sp-dock-toggle');
+    const hl = dockMk('span', 'agy-sp-dock-head-left');
+    const ic = dockMk('span', 'agy-sp-dock-icon');
+    ic.appendChild(dockMakeSvg(15, 15, '22 12 18 12 15 20 9 4 6 12 2 12'));
+    hl.append(ic, dockMk('span', 'agy-sp-dock-label'));
+    const hr = dockMk('span', 'agy-sp-dock-head-right');
+    const ch = dockMk('span', 'agy-sp-dock-chevron');
+    ch.appendChild(dockMakeSvg(13, 13, '6 9 12 15 18 9'));
+    hr.append(dockMk('span', 'agy-sp-dock-counts'), ch);
+    headBtn.append(hl, hr);
+
+    headBtn.addEventListener('click', ev => { ev.preventDefault(); ev.stopPropagation(); hidePopover(); br.setCollapsed(!br.rt.dockCollapsed); });
+    headBtn.addEventListener('pointerenter', () => {
+      const rt = br.rt;
+      if (!rt.dockCollapsed || !br.getCfg().showDockPopover || rt.lastDockItems.length === 0) return;
+      if (rt.dockPopoverCloseTimer) { clearTimeout(rt.dockPopoverCloseTimer); rt.dockPopoverCloseTimer = null; }
+      if (rt.dockPopoverOpenTimer) clearTimeout(rt.dockPopoverOpenTimer);
+      rt.dockPopoverOpenTimer = setTimeout(() => {
+        rt.dockPopoverOpenTimer = null;
+        if (rt.dockCollapsed && headBtn.isConnected && rt.lastDockItems.length > 0) openPopover(headBtn, rt.lastDockItems, Date.now());
+      }, 120);
+    });
+    headBtn.addEventListener('pointerleave', () => { if (br.rt.dockCollapsed) scheduleHidePopover(); });
+
+    const wrap = dockMk('div', 'agy-sp-dock-collapse');
+    const inner = dockMk('div', 'agy-sp-dock-collapse-inner');
+    const listEl = dockMk('div', 'agy-sp-dock-list');
+    listEl.addEventListener('scroll', () => syncDockFade(listEl), { passive: true });
+    inner.appendChild(listEl);
+    wrap.appendChild(inner);
+    br.rt.dockEl!.textContent = '';
+    br.rt.dockEl!.append(headBtn, wrap);
+    return { headBtn, listEl };
+  };
+
+  const reconcileList = (listEl: Element, items: SpotlightSession[], nowMs: number, currentId: string, cfg: SpotlightCfg): void => {
+    const br = getBridge()!;
+    const byId = new Map<string, Element>();
+    for (const c of [...listEl.children]) {
+      const cid = c.getAttribute?.('data-conversation-id');
+      if (cid) byId.set(cid, c);
+      else c.remove();
+    }
+    const nextIds = new Set(items.map(i => i.id));
+    for (const [cid, n] of byId.entries()) if (!nextIds.has(cid)) { n.remove(); byId.delete(cid); }
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      const node = byId.get(it.id) || buildDockItemNode(br, it, nowMs, currentId, cfg);
+      if (byId.has(it.id)) updateDockItemNode(br, node, it, nowMs, currentId, cfg);
+      const slot = listEl.children[i] || null;
+      if (slot !== node) listEl.insertBefore(node, slot);
+    }
+  };
+
+  const removeDock = (): void => {
+    hidePopover();
+    const rt = getBridge()?.rt;
+    if (!rt) return;
+    if (rt.dockEl) { rt.dockEl.remove(); rt.dockEl = null; }
+    rt.lastDockItems = [];
+    rt.dockEmptySinceMs = 0;
+    rt.dockOrderTime.clear();
+  };
+
+  const syncDock = (resolvedById: Map<string, SpotlightSession>, hostActiveMap: Map<string, HostStoreActivity>, nowMs: number, cfg: SpotlightCfg): void => {
+    const br = getBridge();
+    if (!br) return;
+    if (!cfg.enabled || !cfg.showActiveDock) { removeDock(); return; }
+    if (!document.getElementById(SP_DOCK_STYLE_ID)) dockApi.injectStyle(SP_DOCK_STYLE_ID, buildSpotlightDockStyles());
+
+    const rt = br.rt;
+    const items = br.collectDockSessions(resolvedById, hostActiveMap, nowMs, cfg);
+    if (items.length === 0) {
+      const hasGrace = [...rt.lastDomActiveSeenMs.values()].some(ts => nowMs - ts <= 1200);
+      if (rt.dockEl?.isConnected && rt.lastDockItems.length > 0 && hasGrace) {
+        if (!rt.dockEmptySinceMs) rt.dockEmptySinceMs = nowMs;
+        if (nowMs - rt.dockEmptySinceMs < 1200) return;
+      }
+      removeDock();
+      return;
+    }
+    rt.dockEmptySinceMs = 0;
+    rt.lastDockItems = items;
+
+    const anchor = findMountAnchor();
+    if (!anchor?.parent) { removeDock(); return; }
+
+    if (!rt.dockEl || !rt.dockEl.isConnected) {
+      rt.dockEl = dockMk('section', 'agy-sp-dock');
+      rt.dockEl.setAttribute(SP_DOCK_EXT_ATTR, rt.extId);
+      rt.dockEl.setAttribute('data-testid', SP_DOCK_TEST_ID);
+    }
+    if (rt.dockEl.parentElement !== anchor.parent) anchor.parent.insertBefore(rt.dockEl, anchor.before || null);
+    const nextCol = rt.dockCollapsed ? 'true' : 'false';
+    if (rt.dockEl.getAttribute('data-collapsed') !== nextCol) rt.dockEl.setAttribute('data-collapsed', nextCol);
+
+    const wCnt = items.filter(i => i.status === 'waiting').length;
+    const rCnt = items.filter(i => i.status === 'running' || i.status === 'cancelling').length;
+    const cCnt = items.filter(i => i.status === 'completed').length;
+    const t = br.copyText(cfg.isEn);
+
+    let headBtn = rt.dockEl.querySelector<HTMLButtonElement>('.agy-sp-dock-head');
+    let listEl = rt.dockEl.querySelector<HTMLElement>('.agy-sp-dock-list');
+    if (!headBtn || !listEl) ({ headBtn, listEl } = buildShell());
+
+    const nextExp = String(!rt.dockCollapsed);
+    if (headBtn.getAttribute('aria-expanded') !== nextExp) headBtn.setAttribute('aria-expanded', nextExp);
+    const lblEl = headBtn.querySelector('.agy-sp-dock-label');
+    if (lblEl && lblEl.textContent !== t.dockTitle) lblEl.textContent = t.dockTitle;
+
+    const cKey = `${wCnt}|${rCnt}|${cCnt}`;
+    const cWrap = headBtn.querySelector('.agy-sp-dock-counts');
+    if (cWrap && cWrap.getAttribute('data-counts-key') !== cKey) {
+      cWrap.setAttribute('data-counts-key', cKey);
+      cWrap.textContent = '';
+      for (const [k, n] of [['waiting', wCnt], ['running', rCnt], ['completed', cCnt]] as const) {
+        if (n <= 0) continue;
+        const sp = dockMk('span', 'agy-sp-dock-count', String(n));
+        sp.setAttribute('data-kind', k);
+        cWrap.appendChild(sp);
+      }
+    }
+
+    reconcileList(listEl, items, nowMs, br.getCurrentId(), cfg);
+    requestAnimationFrame(() => syncDockFade(listEl));
+    if (!rt.dockCollapsed) hidePopover();
+    else if (rt.dockPopover?.getAttribute('data-open') === 'true') openPopover(headBtn, items, nowMs);
+  };
+
+  dockApi.registerSlice('spotlight-dock', {
+    init() {
+      dockApi.injectStyle(SP_DOCK_STYLE_ID, buildSpotlightDockStyles());
+      const br = getBridge();
+      if (br) {
+        br.rt.syncDock = syncDock;
+        br.rt.removeDock = removeDock;
+        br.rt.hideDockPopover = hidePopover;
+        br.scheduleSync();
+      }
+    },
+    dispose() {
+      removeDock();
+      const br = getBridge();
+      if (br) {
+        br.rt.syncDock = () => {};
+        br.rt.removeDock = () => {};
+        br.rt.hideDockPopover = () => {};
+      }
+      dockApi.injectStyle(SP_DOCK_STYLE_ID, '');
+    }
   });
-}
-
-export function syncDock(resolvedById: Map<string, SpotlightSession>, hostActiveMap: Map<string, HostStoreActivity>, nowMs: number, cfg: SpotlightCfg): void {
-  if (!cfg.enabled || !cfg.showActiveDock) { removeDock(); return; }
-  const items = collectDockSessions(resolvedById, hostActiveMap, nowMs, cfg);
-  if (items.length === 0) {
-    const hasGraceDom = [...spRt.lastDomActiveSeenMs.values()].some(ts => nowMs - ts <= 1200);
-    if (spRt.dockEl?.isConnected && spRt.lastDockItems.length > 0 && hasGraceDom) {
-      if (!spRt.dockEmptySinceMs) spRt.dockEmptySinceMs = nowMs;
-      if (nowMs - spRt.dockEmptySinceMs < 1200) return;
-    }
-    removeDock();
-    return;
-  }
-  spRt.dockEmptySinceMs = 0;
-  spRt.lastDockItems = items;
-  const anchor = findDockMountAnchor();
-  if (!anchor?.parent) { removeDock(); return; }
-
-  if (!spRt.dockEl || !spRt.dockEl.isConnected) {
-    spRt.dockEl = document.createElement('section');
-    spRt.dockEl.className = 'agy-sp-dock';
-    spRt.dockEl.setAttribute(SP_EXT_ATTR, spRt.extId);
-    spRt.dockEl.setAttribute('data-testid', SP_DOCK_TEST_ID);
-  }
-  if (spRt.dockEl.parentElement !== anchor.parent) anchor.parent.insertBefore(spRt.dockEl, anchor.before || null);
-  const nextCollapsed = spRt.dockCollapsed ? 'true' : 'false';
-  if (spRt.dockEl.getAttribute('data-collapsed') !== nextCollapsed) spRt.dockEl.setAttribute('data-collapsed', nextCollapsed);
-
-  const waitingCount = items.filter(i => i.status === 'waiting').length;
-  const runningCount = items.filter(i => i.status === 'running' || i.status === 'cancelling').length;
-  const completedCount = items.filter(i => i.status === 'completed').length;
-  const t = spCopyText(cfg.isEn);
-  const currentId = spGetCurrentConversationId();
-
-  let headBtn = spRt.dockEl.querySelector<HTMLButtonElement>('.agy-sp-dock-head');
-  let listEl = spRt.dockEl.querySelector<HTMLElement>('.agy-sp-dock-list');
-  if (!headBtn || !listEl) ({ headBtn, listEl } = buildDockShell());
-
-  const nextExpanded = String(!spRt.dockCollapsed);
-  if (headBtn.getAttribute('aria-expanded') !== nextExpanded) headBtn.setAttribute('aria-expanded', nextExpanded);
-  const labelEl = headBtn.querySelector('.agy-sp-dock-label');
-  if (labelEl && labelEl.textContent !== t.dockTitle) labelEl.textContent = t.dockTitle;
-
-  const countsKey = `${waitingCount}|${runningCount}|${completedCount}`;
-  const countsWrap = headBtn.querySelector('.agy-sp-dock-counts');
-  if (countsWrap && countsWrap.getAttribute('data-counts-key') !== countsKey) {
-    countsWrap.setAttribute('data-counts-key', countsKey);
-    countsWrap.textContent = '';
-    for (const [kind, n] of [['waiting', waitingCount], ['running', runningCount], ['completed', completedCount]] as const) {
-      if (n <= 0) continue;
-      const span = makeEl('span', 'agy-sp-dock-count', String(n));
-      span.setAttribute('data-kind', kind);
-      countsWrap.appendChild(span);
-    }
-  }
-
-  reconcileDockList(listEl, items, nowMs, currentId, cfg.showInlineTimer);
-  if (!spRt.dockCollapsed) hideDockPopover(true);
-  else if (spRt.dockPopover?.getAttribute('data-open') === 'true') openDockPopover(headBtn, items, nowMs);
 }

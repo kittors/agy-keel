@@ -164,7 +164,7 @@ export function renderStatsPopoverBody(
     : '';
 
   pop.innerHTML =
-    '<div class="keel-cp-hd"><span class="keel-cp-title" style="color:var(--foreground,#111827);font-weight:600;">会话统计</span><button type="button" class="keel-cp-link" data-keel-open-usage>用量看板</button></div>'
+    '<div class="keel-cp-hd"><span class="keel-cp-title" style="color:var(--foreground,#111827);font-weight:600;">会话统计</span><button type="button" class="keel-cp-link no-focus-ring" data-keel-open-usage>用量看板</button></div>'
     + row(hasSteps ? '轮次 / 步数' : '请求次数', hasSteps ? `${t.turnCount} / ${t.stepCount}` : `${t.requestCount || 0} 次请求`)
     + row('累计 Token', cpFmtTok(t.totalTokens))
     + row('API 参考费用', cpFmtCost(t.costUsd, currency))
@@ -175,7 +175,7 @@ export function renderStatsPopoverBody(
     + row('缓存命中', t.cacheHitPercent != null ? `${Math.round(t.cacheHitPercent)}%` : '--')
     + (quota?.available ? row('额度剩余 (5h / 周)', `${quota.fiveHourRemaining ?? '-'}% / ${quota.weeklyRemaining ?? '-'}%`) : '')
     + (showMore
-      ? `<button type="button" class="keel-cp-more-btn" data-keel-more-toggle aria-expanded="${cpRt.moreExpanded ? 'true' : 'false'}"><span>更多统计</span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>`
+      ? `<button type="button" class="keel-cp-more-btn no-focus-ring" data-keel-more-toggle aria-expanded="${cpRt.moreExpanded ? 'true' : 'false'}"><span>更多统计</span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>`
         + `<div class="keel-cp-more-wrap${cpRt.moreExpanded ? ' is-open' : ''}" data-keel-more-wrap><div class="keel-cp-more-in"><div class="keel-cp-sep"></div>`
         + row('模型用时', cpFmtDurationMs(t.modelDurationMs))
         + row('工具用时', cpFmtDurationMs(t.toolDurationMs))

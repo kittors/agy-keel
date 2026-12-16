@@ -84,6 +84,8 @@ export function renderSettingsEnhanceSectionsScript(): string {
     '      rowHtml("长对话视口外渲染休眠", subNote("使用原生 content-visibility 跳过视口外历史消息光栅化，显著降低主窗口与 GPU 内存，不影响搜索与复制"), switchHtml("ux.longChatRenderTrim", ux.longChatRenderTrim !== false, "长对话渲染休眠", uxOff), uxOff),',
     '      rowHtml("保持轮次导航大纲常显", subNote("防止右侧对话轮次导航指示器自动淡出隐藏"), switchHtml("ux.keepTurnOutline", ux.keepTurnOutline, "轮次大纲常显", uxOff), uxOff),',
     '      rowHtml("保持右侧 Overview 展开", subNote("切换会话时自动展开右侧总览面板"), switchHtml("ux.keepOverviewOpen", ux.keepOverviewOpen, "保持总览展开", uxOff), uxOff),',
+    '      rowHtml("概览面板任务进度实况", subNote("在右侧概览中清晰展示当前任务轮次、工具步数、计划进度、并行步骤耗时与会话统计"), switchHtml("ux.overviewTaskProgress", ux.overviewTaskProgress !== false, "概览任务进度", uxOff), uxOff),',
+    '      rowHtml("侧栏底部 Gemini 双环额度", subNote("在设置按钮右侧展示 7 天周限制（外环）与 5 小时限制（内环）双环进度，悬停查看清爽重置详情"), switchHtml("ux.sidebarQuotaRing", ux.sidebarQuotaRing !== false, "底部双环额度", uxOff), uxOff),',
     '      rowHtml("窄屏固定 Overview 面板", subNote("窗口宽度较窄时仍强制显示右侧总览面板"), switchHtml("ux.pinOverviewNarrow", ux.pinOverviewNarrow, "窄屏固定总览", uxOff), uxOff),',
     '      rowHtml("侧边栏项目显示上限", subNote("超出数量的项目自动折叠，点击底部按钮展开全部"), segHtml("ux.sidebarProjectLimit", ux.sidebarProjectLimit, [["0", "全部"], ["3", "3"], ["5", "5"], ["10", "10"]]), uxOff)',
     '    ].join(""));',

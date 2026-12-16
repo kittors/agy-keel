@@ -3,6 +3,7 @@ import {
   buildGroupsFromSamplesForAccount,
   loadAccountDirectory,
   normalizeEmail,
+  persistReadyQuotaCaps,
   quotaGroupDisplayTitle,
   quotaPoolKeyOf,
   readLocalQuotaSamples,
@@ -10,6 +11,7 @@ import {
   subscriptionIdentity
 } from './accounts.ts';
 import { estimateQuotaCapacity } from './quota-estimator.ts';
+import { applyPairWindowRefCaps, type QuotaRefCapSource } from './quota-ref-cap.ts';
 import { readLocalCodexQuota } from './codex-quota.ts';
 import {
   computeAccountActiveIntervals,
@@ -250,6 +252,7 @@ export function getQuotaDashboard(
     for (const [k, v] of updatedMap.entries()) sampleById.set(k, v);
   }
 
+  const readyCapUpdates: Array<{ id: string; capTokens: number; capCostUsd: number | null }> = [];
   const hydrateGroups = (acctEmail: string, groupsInput: readonly LiveQuotaGroupInput[]) => groupsInput.map((g, idx) => {
     const buckets = Array.isArray(g?.buckets) ? g.buckets : [];
     const firstId = buckets[0]?.bucketId || '';
@@ -298,23 +301,22 @@ export function getQuotaDashboard(
         observedRequests,
         estCapTokens: est.estCapTokens,
         estCapCostUsd: est.estCapCostUsd,
-        estMethod: est.estMethod,
-        estStatus: est.estStatus,
-        estConfidence: est.estConfidence,
-        cleanSegments: est.cleanSegments,
-        resetDetected: est.resetDetected,
-        reboundAtMs,
-        state
+        estRemainingTokens: est.estCapTokens != null && frac != null ? Math.max(0, Math.round(est.estCapTokens * frac)) : null,
+        estRemainingCostUsd: est.estCapCostUsd != null && frac != null ? Number(Math.max(0, est.estCapCostUsd * frac).toFixed(2)) : null,
+        refCapTokens: null as number | null, refCapCostUsd: null as number | null, refCapSource: 'none' as QuotaRefCapSource, externalGapTokens: 0,
+        estMethod: est.estMethod, estStatus: est.estStatus, estConfidence: est.estConfidence,
+        cleanSegments: est.cleanSegments, resetDetected: est.resetDetected, reboundAtMs, state
       };
     };
-
-    return {
-      key: poolKey || `group-${idx}`,
-      displayName: title,
-      rawName: g?.displayName || title,
-      weekly: buildWindow('weekly'),
-      fiveH: buildWindow('5h')
-    };
+    const weekly = buildWindow('weekly');
+    const fiveH = buildWindow('5h');
+    applyPairWindowRefCaps(acctEmail, sampleById, weekly, fiveH);
+    for (const w of [weekly, fiveH]) {
+      if (acctEmail && w?.estStatus === 'ready' && w.estCapTokens != null) {
+        readyCapUpdates.push({ id: `${acctEmail}::${w.bucketId}`, capTokens: w.estCapTokens, capCostUsd: w.estCapCostUsd });
+      }
+    }
+    return { key: poolKey || `group-${idx}`, displayName: title, rawName: g?.displayName || title, weekly, fiveH };
   }).filter(g => g.weekly || g.fiveH);
 
   const metaForEmail = email ? metaMap.get(email) : undefined;
@@ -323,6 +325,7 @@ export function getQuotaDashboard(
   }
   const subscription = subscriptionIdentity(userTier);
   const groups = hydrateGroups(email, rawGroups);
+  if (readyCapUpdates.length) persistReadyQuotaCaps(ctx.appDataDir, readyCapUpdates);
   const primaryResetMs = groups.find(g => g.weekly?.resetTimeMs)?.weekly?.resetTimeMs || null;
   const primaryCycleStart = primaryResetMs ? (primaryResetMs - SEVEN_DAYS_MS) : (now - SEVEN_DAYS_MS);
   const cycleStats = queryAccountCycleStats(ctx, email, primaryCycleStart, now, timeline);

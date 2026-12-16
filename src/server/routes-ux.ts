@@ -4,6 +4,7 @@ import { basename, dirname, extname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { buildOpenFileCommand, launchDetachedOsCommand, normalizeLocalFilePath } from '../core/os-open.ts';
 import { CUSTOM_CSS_PATH, LEGACY_PASTE_ATTACHMENT_DIR, PASTE_ATTACHMENT_DIR } from '../core/paths.ts';
+import { shouldEnableZhI18n } from '../core/config-defaults.ts';
 import { loadFullZhDict, loadFullZhTemplates } from '../modules/workspace/i18n/index.ts';
 import { readManagedRulesStatus } from '../modules/workspace/rules-manager.ts';
 import { askBtwSideChat, translateText } from '../modules/workspace/translator.ts';
@@ -88,7 +89,7 @@ export async function handleUxRoutes(ctx: RouteContext): Promise<boolean> {
 
   if (method === 'GET' && url.pathname === '/api/i18n/dict') {
     const cfg = ctx.configStore.get();
-    if (!cfg.modules.i18n || cfg.language === 'en-US') {
+    if (!shouldEnableZhI18n(cfg)) {
       sendJson(res, 200, { ok: true, count: 0, dict: {}, templateCount: 0, templates: [] });
       return true;
     }

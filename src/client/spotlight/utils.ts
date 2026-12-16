@@ -79,9 +79,22 @@ export function spShortModelLabel(name: unknown): string {
   return raw.replace(/\s*\((?:XHigh|Extra High|High|Medium|Low|Thinking)\)\s*$/i, '').trim();
 }
 
+export function spFormatAgo(tsMs: unknown, nowMs: number, isEn: boolean): string {
+  const ts = Number(tsMs);
+  if (!Number.isFinite(ts) || ts <= 0) return '';
+  const sec = Math.max(0, Math.floor((nowMs - ts) / 1000));
+  if (sec < 60) return isEn ? 'now' : '刚刚';
+  const min = Math.floor(sec / 60);
+  if (min < 60) return isEn ? `${min}m` : `${min}分前`;
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return isEn ? `${hr}h` : `${hr}时前`;
+  const d = Math.floor(hr / 24);
+  return isEn ? `${d}d` : `${d}天前`;
+}
+
 export function spFormatReadableProject(session: SpotlightSession | null | undefined): string {
   const candidate = String(session?.projectName || session?.projectId || '').trim();
-  if (!candidate || UUID_LIKE_RE.test(candidate) || OPAQUE_HEX_ID_RE.test(candidate)) return '';
+  if (!candidate || UUID_LIKE_RE.test(candidate) || OPAQUE_HEX_ID_RE.test(candidate) || /^outside[\s-]+of[\s-]+project$/i.test(candidate)) return '';
   return candidate;
 }
 
@@ -104,6 +117,15 @@ export function spCopyText(isEn: boolean) {
     idle: isEn ? 'Idle' : '已完成',
     dockTitle: isEn ? 'Active' : '活跃会话',
     dockPopoverTip: isEn ? 'Click to jump' : '点击跳转',
+    tabAll: isEn ? 'All' : '全部',
+    tabTodo: isEn ? 'Todo' : '待办',
+    tabRunning: isEn ? 'Running' : '运行',
+    markAllRead: isEn ? 'Read all' : '全部已读',
+    markReadTip: isEn ? 'Mark as read' : '标记已读',
+    emptyAll: isEn ? 'No active or pending sessions' : '当前暂无运行或待办会话',
+    emptyTodo: isEn ? 'All caught up' : '所有待办均已处理',
+    emptyRunning: isEn ? 'No running sessions' : '当前没有运行中的会话',
+    recentHint: isEn ? 'Recent' : '最近活动',
     activeLabel: isEn ? 'Elapsed' : '已执行',
     pausedLabel: isEn ? 'Paused' : '已暂停',
     lastLabel: isEn ? 'Last turn' : '上次耗时',

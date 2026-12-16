@@ -81,6 +81,8 @@ export interface WorkspaceUxConfig {
   taskbarUnreadBadge: boolean;
   keepTurnOutline: boolean;
   keepOverviewOpen: boolean;
+  overviewTaskProgress: boolean;
+  sidebarQuotaRing: boolean;
   pinOverviewNarrow: boolean;
   sidebarProjectLimit: number;
   responseBranch: boolean;
@@ -118,6 +120,7 @@ export interface WorkspaceUxConfig {
 }
 
 export interface KeelConfig {
+  schemaVersion: number;
   modules: KeelModuleToggles;
   language: KeelLanguage;
   currency: KeelCurrency;
