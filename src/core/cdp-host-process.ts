@@ -133,9 +133,9 @@ export async function detectHostProcess(platform = process.platform): Promise<Ho
   }
   if (platform === 'win32') {
     try {
-      const psScript = 'Get-CimInstance Win32_Process -Filter "Name=\'Antigravity.exe\'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -notmatch "--type=|sidecar_sdk|crashpad" } | Select-Object ProcessId,ExecutablePath,CommandLine,CreationDate | ConvertTo-Json -Compress';
-      const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', psScript], { timeout: 5000, windowsHide: true });
-      const raw = JSON.parse(String(stdout || 'null')) as Record<string, unknown> | Array<Record<string, unknown>> | null;
+      const psScript = 'try { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false) } catch {}; Get-CimInstance Win32_Process -Filter "Name=\'Antigravity.exe\'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -notmatch "--type=|sidecar_sdk|crashpad" } | Select-Object ProcessId,ExecutablePath,CommandLine,CreationDate | ConvertTo-Json -Compress';
+      const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psScript], { timeout: 5000, windowsHide: true });
+      const raw = JSON.parse(String(stdout || 'null').replace(/^\uFEFF/, '')) as Record<string, unknown> | Array<Record<string, unknown>> | null;
       const list = Array.isArray(raw) ? raw : (raw ? [raw] : []);
       const matches: HostProcessInfo[] = [];
       for (const item of list) {
@@ -266,7 +266,7 @@ export function spawnDetachedHostRelaunch(opts: {
       'Start-Process -FilePath $Exe -ArgumentList "--remote-debugging-port=0"'
     ].join('; ');
     const child = spawn('powershell.exe', [
-      '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command',
+      '-NoProfile', '-NonInteractive', '-Command',
       `& { ${ps} } -TargetPid ${hostProc.pid} -Exe '${hostProc.execPath.replace(/'/g, "''")}' -Mem '${gomemlimit.replace(/'/g, "''")}' -Gc '${gogc.replace(/'/g, "''")}'`
     ], { detached: true, stdio: 'ignore', windowsHide: true, env: cleanEnv });
     child.on('error', () => {});

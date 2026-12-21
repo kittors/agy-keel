@@ -20,10 +20,10 @@ if [ "$LINK_MODE" -eq 1 ]; then
 else
   rm -rf "$TARGET_DIR"
   mkdir -p "$TARGET_DIR"
-  cp -R "$SCRIPT_DIR/package.json" "$SCRIPT_DIR/plugin.json" "$SCRIPT_DIR/tsconfig.json" "$SCRIPT_DIR/LICENSE" \
+  cp -R "$SCRIPT_DIR/package.json" "$SCRIPT_DIR/plugin.json" "$SCRIPT_DIR/hooks.json" "$SCRIPT_DIR/tsconfig.json" "$SCRIPT_DIR/LICENSE" \
         "$SCRIPT_DIR/README.md" "$SCRIPT_DIR/README_ZH.md" \
         "$SCRIPT_DIR/assets" "$SCRIPT_DIR/src" "$SCRIPT_DIR/sidecars" "$SCRIPT_DIR/skills" \
-        "$SCRIPT_DIR/install.sh" "$SCRIPT_DIR/uninstall.sh" \
+        "$SCRIPT_DIR/install.sh" "$SCRIPT_DIR/uninstall.sh" "$SCRIPT_DIR/install.ps1" "$SCRIPT_DIR/uninstall.ps1" \
         "$TARGET_DIR/"
   echo "[agy-keel] Installed into $TARGET_DIR"
 fi

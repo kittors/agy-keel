@@ -25,6 +25,8 @@ const INCLUDE = [
   'tsconfig.json',
   'install.sh',
   'uninstall.sh',
+  'install.ps1',
+  'uninstall.ps1',
   'assets',
   'src',
   'sidecars',
@@ -40,8 +42,16 @@ const zipName = `${stageName}.zip`;
 const tarPath = join(distDir, tarName);
 const zipPath = join(distDir, zipName);
 
-execFileSync('tar', ['-czf', tarPath, '-C', distDir, stageName]);
-execFileSync('zip', ['-rq', zipPath, stageName], { cwd: distDir });
+execFileSync('tar', ['-czf', tarName, stageName], { cwd: distDir, windowsHide: true });
+if (process.platform === 'win32') {
+  const psCmd = `Compress-Archive -Path '${stageName.replace(/'/g, "''")}' -DestinationPath '${zipName.replace(/'/g, "''")}' -Force`;
+  execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psCmd], {
+    cwd: distDir,
+    windowsHide: true
+  });
+} else {
+  execFileSync('zip', ['-rq', zipPath, stageName], { cwd: distDir });
+}
 rmSync(stageDir, { recursive: true, force: true });
 
 function sha256(filePath: string): string {

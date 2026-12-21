@@ -132,9 +132,9 @@ test('PreInvocation sparse keepalive hook protects prompt cache, hot-activates o
     assert.equal(changedRes.injectSteps?.length, 1);
     assert.equal(changedRes.injectSteps?.[0]?.systemMessage?.systemMessage.includes('Parallel Reading'), false);
 
-    // 3) 真实子进程经由软链路径执行（复现插件 symlink 安装态）
+    // 3) 真实子进程经由软链/Junction 路径执行（复现插件 symlink / Windows Junction 安装态）
     const linkRoot = join(dir, 'keel-link');
-    symlinkSync(resolve('.'), linkRoot);
+    symlinkSync(resolve('.'), linkRoot, process.platform === 'win32' ? 'junction' : undefined);
     const env = { ...process.env, AGY_KEEL_DATA_DIR: dir, AGY_KEEL_HOME: dir };
     const stdout = execFileSync(process.execPath, [join(linkRoot, 'src/hooks/session-rules-hook.ts')], {
       input: JSON.stringify({ conversationId: 'c-cli', invocationNum: 1, initialNumSteps: 15 }),

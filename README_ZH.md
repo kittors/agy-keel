@@ -121,9 +121,11 @@ sha256sum -c SHA256SUMS.txt
 tar -xzf agy-keel-v0.4.0.tar.gz && cd agy-keel-v0.4.0 && sh ./install.sh
 agy plugin enable agy-keel
 
-# 方式三：本地源码软链安装（开发者推荐）
+# 方式三：本地源码软链 / Windows Junction 安装（开发者推荐）
 git clone https://github.com/kittors/agy-keel.git && cd agy-keel
-sh ./install.sh --link
+sh ./install.sh --link                  # macOS / Linux
+# Windows PowerShell（无需管理员权限）：
+# .\install.ps1 -Link                   # 或 .\install.ps1 执行拷贝安装
 agy plugin enable agy-keel
 ```
 
@@ -169,8 +171,10 @@ npm run pack:plugin # 生成 .tar.gz、.zip 与 SHA256SUMS.txt 发版产物
 ## 卸载说明
 
 ```bash
-sh ./uninstall.sh               # 卸载插件并清理 Keel 缓存
+sh ./uninstall.sh               # 卸载插件并清理 Keel 缓存（macOS / Linux）
 sh ./uninstall.sh --keep-config # 保留配置文件与 usage.sqlite 以便后续重装
+# Windows PowerShell：
+# .\uninstall.ps1               # 或 .\uninstall.ps1 -KeepConfig
 ```
 
 卸载绝不会触碰 Antigravity 会话记录、无损归档目录（`~/.gemini/archive/`）或其他已安装插件。

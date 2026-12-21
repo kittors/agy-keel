@@ -137,10 +137,12 @@ function runCli(): void {
 
 function isDirectEntry(): boolean {
   if (!process.argv[1]) return false;
+  const samePath = (a: string, b: string) =>
+    process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
   try {
-    return realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url));
+    return samePath(realpathSync(resolve(process.argv[1])), realpathSync(fileURLToPath(import.meta.url)));
   } catch {
-    return resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+    return samePath(resolve(process.argv[1]), fileURLToPath(import.meta.url));
   }
 }
 

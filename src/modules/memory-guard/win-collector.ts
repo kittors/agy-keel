@@ -78,7 +78,7 @@ export function parseWindowsCreationDateMs(raw: unknown): number {
 }
 
 export function parseWindowsProcessJson(rawText: string, nowMs = Date.now()): ProcessInfo[] {
-  const s = String(rawText || '').trim();
+  const s = String(rawText || '').replace(/^\uFEFF/, '').trim();
   if (!s) return [];
   let parsed: unknown;
   try { parsed = JSON.parse(s); } catch { return []; }
@@ -117,7 +117,7 @@ export function parseWindowsProcessJson(rawText: string, nowMs = Date.now()): Pr
 }
 
 export function parseWindowsPageFileJson(rawText: string): SwapUsage {
-  const s = String(rawText || '').trim();
+  const s = String(rawText || '').replace(/^\uFEFF/, '').trim();
   if (!s) return { total_mb: 0, used_mb: 0, free_mb: 0 };
   let parsed: unknown;
   try { parsed = JSON.parse(s); } catch { return { total_mb: 0, used_mb: 0, free_mb: 0 }; }
@@ -146,11 +146,18 @@ export function parseWindowsNetstatOutput(text: unknown): Map<number, ListeningP
   for (const line of String(text || '').split(/\r?\n/)) {
     const trimmed = line.trim();
     if (!trimmed) continue;
-    const m = /^(?:TCP|TCPv6)\s+(\S+):(\d+)\s+\S+\s+(?:LISTENING|侦听)\s+(\d+)$/i.exec(trimmed);
+    const m = /^(?:TCP|TCPv6)\s+(\S+):(\d+)\s+(\S+)\s+(\S+)\s+(\d+)$/i.exec(trimmed);
     if (!m) continue;
+    const foreignAddr = m[3];
+    const state = m[4];
+    const isWildcardZeroForeign = foreignAddr === '0.0.0.0:0' || foreignAddr === '[::]:0' || foreignAddr === '*:0';
+    const isKnownListenState = /^(?:LISTENING|侦听|正在傾聽|ABHÖREN|ÉCOUTE|ESCUCHANDO)$/i.test(state);
+    // 非 UTF-8 中文/多语言 Windows 下 netstat 的本地化状态词（如 GBK「侦听」）可能被解码为替换字符；
+    // 只有监听套接字的远端地址为 0.0.0.0:0 / [::]:0，借此兼顾所有系统语言与代码页。
+    if (!isKnownListenState && !isWildcardZeroForeign) continue;
     const rawHost = m[1].replace(/^\[|\]$/g, '');
     const port = Number.parseInt(m[2], 10);
-    const pid = Number.parseInt(m[3], 10);
+    const pid = Number.parseInt(m[5], 10);
     if (!Number.isInteger(port) || port < 1 || port > 65535 || !Number.isInteger(pid) || pid <= 0) continue;
     const isAny = rawHost === '*' || rawHost === '0.0.0.0' || rawHost === '::' || rawHost === '';
     const displayHost = isAny || rawHost === '::1' || rawHost === 'localhost' ? '127.0.0.1' : rawHost;
@@ -193,12 +200,13 @@ export async function collectWindowsSystemData(): Promise<{
   listeningMap: Map<number, ListeningPort[]>;
 }> {
   const psScript = [
+    'try { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false) } catch {}',
     '$p = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Select-Object ProcessId,ParentProcessId,WorkingSetSize,CreationDate,Name,ExecutablePath,CommandLine)',
     '$pf = @(Get-CimInstance Win32_PageFileUsage -ErrorAction SilentlyContinue | Select-Object AllocatedBaseSize,CurrentUsage)',
     '@{ procs = $p; pagefile = $pf } | ConvertTo-Json -Depth 3 -Compress'
   ].join('; ');
   const [psJson, tcp4Out, tcp6Out] = await Promise.all([
-    execWinSafe('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', psScript], 10000),
+    execWinSafe('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psScript], 10000),
     execWinSafe('netstat.exe', ['-ano', '-p', 'tcp'], 5000),
     execWinSafe('netstat.exe', ['-ano', '-p', 'tcpv6'], 5000)
   ]);

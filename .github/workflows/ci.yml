@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
         node: [22, 24]
     runs-on: ${{ matrix.os }}
     steps:
@@ -53,10 +53,27 @@ jobs:
           test -f /tmp/keel-verify-unpack/agy-keel-*/plugin.json
           test -f /tmp/keel-verify-unpack/agy-keel-*/sidecars/keel/main.ts
           test -f /tmp/keel-verify-unpack/agy-keel-*/src/server/main.ts
+          test -f /tmp/keel-verify-unpack/agy-keel-*/hooks.json
           test -f /tmp/keel-verify-unpack/agy-keel-*/tsconfig.json
           test -f /tmp/keel-verify-unpack/agy-keel-*/install.sh
+          test -f /tmp/keel-verify-unpack/agy-keel-*/install.ps1
+          test -f /tmp/keel-verify-unpack/agy-keel-*/uninstall.ps1
           test -f /tmp/keel-verify-unpack/agy-keel-*/README.md
           test -f /tmp/keel-verify-unpack/agy-keel-*/README_ZH.md
+
+      - name: Build and validate plugin release archives (Windows)
+        if: matrix.os == 'windows-latest' && matrix.node == 22
+        shell: pwsh
+        run: |
+          npm run pack:plugin
+          Get-ChildItem dist
+          $zip = Get-ChildItem dist\agy-keel-*.zip | Select-Object -First 1
+          $unpack = Join-Path $env:RUNNER_TEMP "keel-verify-unpack"
+          Expand-Archive -Path $zip.FullName -DestinationPath $unpack -Force
+          $root = Get-ChildItem $unpack -Directory | Select-Object -First 1
+          foreach ($f in @("plugin.json", "hooks.json", "install.ps1", "uninstall.ps1", "sidecars\keel\main.ts")) {
+            if (-not (Test-Path (Join-Path $root.FullName $f))) { throw "Missing $f in Windows release zip" }
+          }
 
       - name: Upload verified build artifacts
         if: matrix.os == 'ubuntu-latest' && matrix.node == 22
