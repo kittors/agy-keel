@@ -28,6 +28,29 @@ test('pinned-only section-header fade guards prevent mid-list blur and composerI
   const slice = buildRemoteClientSlice('ux-sidebar-quota');
   assert.ok(slice && slice.bytes > 1000 && slice.bytes < 32 * 1024);
   assert.doesNotThrow(() => new Function(slice.code));
+
+  // 左下角 Gemini 额度浮卡对超长方案名、邮箱与指标值的防溢出护栏
+  assert.match(quotaCss, /\.keel-gq-tier,[^\{]*\.keel-gq-sv[^\{]*\.keel-gq-email\{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap\}/);
+  assert.match(quotaCss, /\.keel-gq-hl\{[^}]*flex:1 1 auto;min-width:0;overflow:hidden\}/);
+  assert.match(quotaCss, /\.keel-gq-foot>span:last-child\{flex:none;white-space:nowrap\}/);
+
+  const parsedStarter = parseSidebarQuotaResponse({
+    available: true,
+    email: 'very.long.enterprise.account.name@organization.example.com',
+    subscription: { label: 'Antigravity Starter Quota', shortLabel: 'Antigravity Starter Quota' },
+    groups: []
+  });
+  assert.equal(parsedStarter?.tier, 'Starter');
+  assert.equal(parsedStarter?.tierFull, 'Antigravity Starter Quota');
+
+  const parsedEnterprise = parseSidebarQuotaResponse({
+    available: true,
+    email: 'ent@example.com',
+    subscription: { label: 'Google AI Ultra For Enterprise Custom Long Plan' },
+    groups: []
+  });
+  assert.equal(parsedEnterprise?.tier, 'AI Ultra For Enterprise Custom Long Plan');
+  assert.equal(parsedEnterprise?.tierFull, 'Google AI Ultra For Enterprise Custom Long Plan');
 });
 
 test('discoverExternalConversationDirs finds T3 Code, Orca, and custom isolated agy dirs while skipping defaults', () => {
@@ -159,6 +182,11 @@ test('monitor and processes panes show one-click enablement card when memoryGuar
     assert.match(html, /bindConfirmAction\(actEl,/);
     assert.match(html, /handleSilentPurgeAction\(btn\)/);
     assert.match(html, /id="proc-search-in"[^>]*placeholder="搜索服务或端口…"/);
+    assert.match(html, /\.keel-qa-card\s*\{[^}]*container-type:\s*inline-size;[^}]*container-name:\s*keel-qa/);
+    assert.match(html, /@container\s+keel-qa\s*\(max-width:\s*500px\)\s*\{\s*\.keel-q-grid\s*\{\s*grid-template-columns:\s*minmax\(0,\s*1fr\)/);
+    assert.match(html, /\.keel-qa-other-grid\s*\{[^}]*minmax\(min\(280px,\s*100%\),\s*1fr\)/);
+    assert.match(html, /\.keel-q-row\s*\{[^}]*flex-wrap:\s*wrap/);
+    assert.match(html, /\.keel-q-foot\s*>\s*span:first-child\s*\{[^}]*text-overflow:\s*ellipsis/);
     const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
     assert.ok(scriptMatch, 'aux panel must embed inline script');
     assert.doesNotThrow(() => new Function(scriptMatch[1]));
@@ -183,6 +211,16 @@ test('monitor and processes panes show one-click enablement card when memoryGuar
       memory: { ag_total_mb?: number } | null;
     };
     assert.ok(stOn.memory && typeof stOn.memory.ag_total_mb === 'number', 'memoryGuard hot-enable must return live snapshot immediately');
+
+    // 验证设置页极简软件更新卡片：无重复仓库横幅、带按需折叠日志与局部无闪进度更新
+    const setHtml = await fetch(`${srv.baseUrl}/settings?embedded=1`).then(r => r.text());
+    assert.match(setHtml, /id="keel-update-card"/);
+    assert.match(setHtml, /id="keel-upd-fold"/);
+    assert.match(setHtml, /patchUpdateCard/);
+    assert.match(setHtml, /patchUpdateProgressInPlace/);
+    assert.match(setHtml, /waitSidecarReadyAndReload/);
+    assert.equal(setHtml.includes('renderRepoBarHtml(c, false)'), false, 'update card must not duplicate repo banner');
+    assert.equal(setHtml.includes('SHA-256 校验 · 零重启热更新'), false, 'update section should avoid technical jargon');
   } finally {
     await srv.close();
     rmSync(tmp, { recursive: true, force: true });

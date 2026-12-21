@@ -11,7 +11,7 @@ import {
 import type { AccountDirectory } from './accounts.ts';
 import { loadAccountDirectory } from './accounts.ts';
 import type { ModelPricingRate } from './decoder.ts';
-import { loadPricingRates } from './decoder.ts';
+import { backfillMissingCosts, loadPricingRates } from './decoder.ts';
 import type { DashboardQueryOptions, RequestsQueryOptions } from './query-dashboard.ts';
 import { getDashboard, queryRequests } from './query-dashboard.ts';
 import type { LiveQuotaInput } from './query-quota.ts';
@@ -93,8 +93,14 @@ export function createTelemetryStore({
 
   function refreshRatesIfNeeded(nowMs = Date.now()): ModelPricingRate[] {
     if (nowMs - ratesLoadedAt > 60_000) {
+      const prevSig = JSON.stringify(rates);
       rates = loadPricingRates(appDataDir);
       ratesLoadedAt = nowMs;
+      if (db && JSON.stringify(rates) !== prevSig) {
+        try {
+          if (backfillMissingCosts(db, rates) > 0) writeEpoch++;
+        } catch {}
+      }
     }
     return rates;
   }
@@ -145,7 +151,10 @@ export function createTelemetryStore({
 
   async function start(): Promise<void> {
     stopTimer();
-    ensureOpen();
+    const opened = ensureOpen();
+    try {
+      if (opened && backfillMissingCosts(opened, rates) > 0) writeEpoch++;
+    } catch {}
     const first = syncAll(ctx, { maxFilesPerScan: 8, offset: 0 });
     if (first.inserted > 0) writeEpoch++;
     if (first.remaining > 0) scheduleBackfill(8);

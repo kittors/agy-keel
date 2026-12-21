@@ -12,6 +12,7 @@ export interface SettingsIcons {
   github: string;
   arrowUpRight: string;
   copy: string;
+  refresh: string;
 }
 
 export interface SettingsClientOptions {

@@ -24,7 +24,8 @@ export function renderSettingsViewHtml({
     check: renderIcon('check', 14),
     github: GITHUB_BRAND_SVG,
     arrowUpRight: renderIcon('arrowUpRight', 13),
-    copy: renderIcon('copy', 13)
+    copy: renderIcon('copy', 13),
+    refresh: renderIcon('refresh', 13)
   };
   const loaderArc = renderLoader('arc', 'xs');
   const clientScript = renderSettingsClientScript({ authToken, icons, loaderArc, version });

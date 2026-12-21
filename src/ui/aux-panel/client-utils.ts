@@ -61,7 +61,7 @@ export function renderAuxClientUtilsScript(clientBootJson: string): string {
     '  }',
     '  function brandKeyOf(modelName) {',
     '    const s = String(modelName || "").toLowerCase();',
-    '    if (/gemini|gemma|orchestrator|argon|carbon|neon|hydrogen|google/.test(s)) return "gemini";',
+    '    if (/gemini|gemma|orchestrator|argon|carbon|neon|helium|hydrogen|google/.test(s)) return "gemini";',
     '    if (/claude|anthropic|opus|sonnet|haiku/.test(s)) return "claude";',
     '    if (/gpt|openai|\\bo1\\b|\\bo3\\b|\\bo4\\b|chatgpt|codex/.test(s)) return "openai";',
     '    if (/deepseek/.test(s)) return "deepseek";',

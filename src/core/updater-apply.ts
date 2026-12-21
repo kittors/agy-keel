@@ -124,7 +124,7 @@ export function createUpdateApplier({
     const stageDir = mkdtempSync(join(tmpdir(), 'keel-upd-'));
     let keepStageForDeferred = false;
     try {
-      setStatus({ state: 'checking', progress: 8, error: '', messageZh: '正在检查最新版本…', messageEn: 'Checking latest release…' });
+      setStatus({ state: 'checking', progress: 8, error: '', messageZh: '正在检查更新…', messageEn: 'Checking for updates…' });
       const info = await check({ force: true });
       if (!info.ok || !info.latestVersion) {
         throw new Error(info.error || 'Unable to query latest release');
@@ -136,22 +136,22 @@ export function createUpdateApplier({
 
       const mode = detectInstallMode(pluginRoot);
       if (mode === 'symlink-git') {
-        setStatus({ state: 'installing', progress: 50, version: info.latestVersion, messageZh: '检测到本地 Git 源码模式，正在拉取最新提交…', messageEn: 'Local Git link detected, pulling latest changes…' });
+        setStatus({ state: 'installing', progress: 50, version: info.latestVersion, messageZh: '正在拉取最新代码…', messageEn: 'Pulling latest changes…' });
         const st = await execFileAsync('git', ['status', '--porcelain'], { cwd: pluginRoot, timeout: 8000 });
         if (st.stdout.trim()) {
-          throw new Error('Git 工作区有未提交修改，为保护本地代码已暂停覆盖更新 / Working tree has uncommitted changes');
+          throw new Error('本地代码有未提交修改，已暂停自动更新以防覆盖 / Uncommitted local changes detected; auto-update paused');
         }
         await execFileAsync('git', ['pull', '--ff-only'], { cwd: pluginRoot, timeout: 25_000 });
-        setStatus({ state: 'reloading', progress: 96, version: info.latestVersion, messageZh: `已更新至 v${info.latestVersion}，正在热重载微核…`, messageEn: `Updated to v${info.latestVersion}, reloading microkernel…` });
+        setStatus({ state: 'reloading', progress: 96, version: info.latestVersion, messageZh: `正在重新加载 v${info.latestVersion}…`, messageEn: `Reloading v${info.latestVersion}…` });
         triggerDetachedPluginReload();
         return { ...status, ok: true, reloaded: true };
       }
 
       if (!info.tarballUrl) {
-        throw new Error('最新 Release 缺少 .tar.gz 发行包 / Missing .tar.gz release asset');
+        throw new Error('新版本暂未附带安装包 / Release archive unavailable');
       }
 
-      setStatus({ state: 'downloading', progress: 20, version: info.latestVersion, messageZh: `正在下载 v${info.latestVersion} 发行包…`, messageEn: `Downloading v${info.latestVersion} archive…` });
+      setStatus({ state: 'downloading', progress: 20, version: info.latestVersion, messageZh: `正在下载 v${info.latestVersion}…`, messageEn: `Downloading v${info.latestVersion}…` });
       const [tarBuf, sumBuf] = await Promise.all([
         downloadReleaseBuffer(info.tarballUrl, pct => {
           setStatus({ progress: 20 + Math.round(pct * 0.45) });
@@ -159,16 +159,16 @@ export function createUpdateApplier({
         info.checksumUrl ? downloadReleaseBuffer(info.checksumUrl).catch(() => null) : Promise.resolve(null)
       ]);
 
-      setStatus({ state: 'verifying', progress: 72, messageZh: '正在校验 SHA-256 完整性…', messageEn: 'Verifying SHA-256 integrity…' });
+      setStatus({ state: 'verifying', progress: 72, messageZh: '正在校验安装包…', messageEn: 'Verifying package…' });
       if (sumBuf && info.assetName) {
         const sums = parseSha256Sums(sumBuf.toString('utf8'));
         const expected = sums.get(info.assetName);
         if (expected && !verifySha256Buffer(tarBuf, expected)) {
-          throw new Error('SHA-256 校验未通过，已中止安装 / SHA-256 verification failed');
+          throw new Error('安装包校验未通过，已中止更新 / Package verification failed');
         }
       }
 
-      setStatus({ state: 'installing', progress: 84, messageZh: '正在安全解压并替换插件文件…', messageEn: 'Extracting and installing update…' });
+      setStatus({ state: 'installing', progress: 84, messageZh: '正在安装更新…', messageEn: 'Installing update…' });
       const tarPath = join(stageDir, 'release.tar.gz');
       const extractDir = join(stageDir, 'extract');
       writeFileSync(tarPath, tarBuf);
@@ -192,13 +192,13 @@ export function createUpdateApplier({
           state: 'reloading',
           progress: 96,
           version: manifest.version,
-          messageZh: `已就绪 v${manifest.version}，正在释放文件锁并后台完成热更新…`,
-          messageEn: `v${manifest.version} staged, releasing file locks and hot-reloading…`
+          messageZh: `正在应用 v${manifest.version} 并自动重载…`,
+          messageEn: `Applying v${manifest.version} and reloading…`
         });
         return { ...status, ok: true, reloaded: true };
       }
 
-      setStatus({ state: 'reloading', progress: 98, version: manifest.version, messageZh: `已安装 v${manifest.version}，正在热重载生效…`, messageEn: `Installed v${manifest.version}, hot-reloading…` });
+      setStatus({ state: 'reloading', progress: 98, version: manifest.version, messageZh: `正在重新加载 v${manifest.version}…`, messageEn: `Reloading v${manifest.version}…` });
       triggerDetachedPluginReload();
       return { ...status, ok: true, reloaded: true };
     } catch (err) {

@@ -174,5 +174,5 @@ test('arc loader uses pure GPU compositor rotation and pauses idle button loader
   assert.equal(/stroke-dashoffset/.test(css), false, 'arc loader must not animate main-thread stroke-dashoffset');
   assert.equal(/@keyframes\s+sn-ld-arc/.test(css), false, 'must remove main-thread stroke-dasharray keyframes');
   assert.match(css, /\.sn-ld-arc\s*>\s*svg\s*\{[^}]*will-change:\s*transform/);
-  assert.match(css, /\.sn-btn:not\(\.sn-busy\)\s+\.sn-ld\s*>\s*svg[^}]*animation-play-state:\s*paused/);
+  assert.match(css, /\.sn-btn:not\(\.sn-busy\)\s+\.mg-busy-layer\s+\.sn-ld\s*>\s*svg[^}]*animation-play-state:\s*paused/);
 });

@@ -53,7 +53,11 @@ export function renderSidebarQuotaPopover(opts: {
   const hd = gqMk('div', 'keel-gq-hd');
   const hl = gqMk('span', 'keel-gq-hl');
   hl.append(buildGeminiStarSvg(14, 'keel-gq-grad-pop'), gqMk('span', 'keel-gq-title', en ? 'Gemini Quota' : 'Gemini 额度'));
-  if (quota?.tier) hl.appendChild(gqMk('span', 'keel-gq-tier', quota.tier));
+  if (quota?.tier) {
+    const tierEl = gqMk('span', 'keel-gq-tier', quota.tier);
+    if (quota.tierFull || quota.tier) tierEl.title = quota.tierFull || quota.tier;
+    hl.appendChild(tierEl);
+  }
 
   const refBtn = gqMk('button', 'keel-gq-ref no-focus-ring');
   refBtn.type = 'button';
@@ -164,6 +168,8 @@ export function renderSidebarQuotaPopover(opts: {
   }
 
   const foot = gqMk('div', 'keel-gq-foot');
-  foot.append(gqMk('span', 'keel-gq-email', quota.email || (en ? 'Signed in' : '当前账号')), gqMk('span', '', formatQuotaUpdatedAgo(quota.fetchedAt, en)));
+  const emailEl = gqMk('span', 'keel-gq-email', quota.email || (en ? 'Signed in' : '当前账号'));
+  if (quota.email) emailEl.title = quota.email;
+  foot.append(emailEl, gqMk('span', '', formatQuotaUpdatedAgo(quota.fetchedAt, en)));
   popEl.appendChild(foot);
 }

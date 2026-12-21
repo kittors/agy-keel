@@ -246,13 +246,8 @@ export function syncSingleDbFile(
       const isShortGap = prevTs > 0 && tsMs >= prevTs && (tsMs - prevTs) <= 5 * 60_000;
       const cacheDrop = isShortGap && prevCache >= 10_000 && totalIn >= 10_000 && hitRate < 0.15 ? 1 : 0;
 
-      const costUsd = estimateUsageCostUsd({
-        model: g.modelName,
-        role: g.role,
-        inputTokens: g.inputTokens,
-        cacheReadTokens: g.cacheReadTokens,
-        outputTokens: g.outputTokens
-      }, activeRates);
+      const ci = { role: g.role, inputTokens: g.inputTokens, cacheReadTokens: g.cacheReadTokens, outputTokens: g.outputTokens };
+      const costUsd = estimateUsageCostUsd({ ...ci, model: g.modelName }, activeRates) ?? (g.rawModelSlug ? estimateUsageCostUsd({ ...ci, model: g.rawModelSlug }, activeRates) : null);
 
       const accountEmail = resolveAccountAt(acctTimeline, tsMs);
       const rowId = `${source}:${convId}:${rowIdx}`;

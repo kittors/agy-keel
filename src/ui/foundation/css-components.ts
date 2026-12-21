@@ -74,7 +74,7 @@ export function renderFoundationComponentsCss(): string {
   .sn-ld-arc .sn-ld-tr { fill: none; stroke: currentColor; stroke-width: 2.2; opacity: .2; }
   .sn-ld-arc .sn-ld-hd { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-dasharray: 20 40; }
   @keyframes sn-spin-ld { from { transform: rotate(0deg) translateZ(0); } to { transform: rotate(360deg) translateZ(0); } }
-  .sn-btn:not(.sn-busy) .sn-ld > svg, .sn-btn:not(.sn-busy) .sn-ld > i { animation-play-state: paused; }
+  .sn-btn:not(.sn-busy) .mg-busy-layer .sn-ld > svg, .sn-btn:not(.sn-busy) .mg-busy-layer .sn-ld > i { animation-play-state: paused; }
 
   .sn-seg {
     position: relative; display: inline-flex; align-items: center;

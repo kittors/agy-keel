@@ -82,6 +82,7 @@ export interface ParsedSidebarQuota {
   available: boolean;
   email: string;
   tier: string;
+  tierFull: string;
   fetchedAt: number;
   gemini5h: ParsedQuotaWin;
   geminiWeekly: ParsedQuotaWin;
@@ -168,14 +169,16 @@ export function parseSidebarQuotaResponse(raw: RawQuotaResp | null): ParsedSideb
   const other = groups.find(g => g !== gem);
   const g5 = pickGroupWindow(gem, '5h');
   const gw = pickGroupWindow(gem, 'weekly');
-  const rawTier = curAcct?.subscription?.shortLabel
-    || curAcct?.subscription?.label
-    || raw.subscription?.shortLabel
+  const rawTier = curAcct?.subscription?.label
+    || curAcct?.subscription?.tierName
     || raw.subscription?.label
     || raw.subscription?.tierName
     || raw.userTier?.name
+    || curAcct?.subscription?.shortLabel
+    || raw.subscription?.shortLabel
     || '';
-  const tier = rawTier.replace(/^Google\s+/i, '').trim();
+  const tierFull = rawTier.trim();
+  const tier = tierFull.replace(/^(?:Google|Antigravity)\s+/i, '').replace(/\s+Quota$/i, '').trim() || tierFull;
   const oWinW = other ? pickGroupWindow(other, 'weekly') : null;
   const o5 = pickGroupWindow(other, '5h').pct;
   const rawCs = curAcct?.cycleStats || raw.cycleStats || null;
@@ -191,6 +194,7 @@ export function parseSidebarQuotaResponse(raw: RawQuotaResp | null): ParsedSideb
     available: Boolean(raw.available || g5.pct !== null || gw.pct !== null),
     email: String(curAcct?.email || raw.email || '').trim(),
     tier,
+    tierFull,
     fetchedAt: Number(curAcct?.fetchedAt || raw.fetchedAt || Date.now()),
     gemini5h: g5,
     geminiWeekly: gw,

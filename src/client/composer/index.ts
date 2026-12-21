@@ -30,7 +30,7 @@ if (cpRt.api) {
         || [...footer.querySelectorAll<HTMLElement>('button')].find(b => {
           if (b.closest(`[data-agy-ext-root="${api.EXT_ROOT}"]`)) return false;
           const txt = (b.textContent || '').trim();
-          return /(?:Gemini|Claude|GPT|Orchestrator|Sonnet|Opus|Flash|Neon|Carbon)/i.test(txt) && txt.length < 48;
+          return /(?:Gemini|Claude|GPT|Orchestrator|Sonnet|Opus|Flash|Neon|Carbon|Helium|Hydrogen|Argon)/i.test(txt) && txt.length < 48;
         });
       if (!modelBtn) continue;
       let anchor: HTMLElement = modelBtn;

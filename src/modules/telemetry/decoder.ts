@@ -1,5 +1,6 @@
 export {
   BASELINE_RATES,
+  backfillMissingCosts,
   estimateUsageCostUsd,
   findRateForModel,
   getModelContextWindow,
@@ -41,6 +42,7 @@ export interface DecodedStepTimings {
 
 export interface DecodedGenerationRow {
   modelName: string;
+  rawModelSlug?: string;
   role: string;
   stepIndices: number[];
   error: string;
@@ -82,6 +84,7 @@ export const KNOWN_MODEL_ENUMS = new Map<number, string>([
   [1533, 'Gemini 4 Neon (Medium)'],
   [1535, 'Gemini 4 Neon (XHigh)'],
   [1537, 'Orchestrator (Neon)'],
+  [1559, 'Gemini Helium (XHigh)'],
   [1668, 'Orchestrator (Argon)'],
   [1669, 'Gemini 4 Hydrogen (Orchestrator)']
 ]);
@@ -313,7 +316,8 @@ export function decodeGenerationRow(bytes: Uint8Array | Buffer): DecodedGenerati
   const usage = pbNested(chat, 4, USAGE_FIELDS);
   const modelEnum = pbFirstNum(chat, 3, 0) || null;
   const executionModelEnum = pbFirstNum(planExecute, 1, 0) || null;
-  const modelName = pbString(chat, 21) || pbString(chat, 19) || (modelEnum ? KNOWN_MODEL_ENUMS.get(modelEnum) : '') || '';
+  const rawModelSlug = pbString(chat, 19);
+  const modelName = pbString(chat, 21) || rawModelSlug || (modelEnum ? KNOWN_MODEL_ENUMS.get(modelEnum) : '') || '';
   const role = executionModelEnum ? (modelEnum === executionModelEnum ? 'execution' : 'planner') : '';
   const error = pbString(generation, 5);
   const retries = Math.max(0, pbFirstNum(chat, 14, 0));
@@ -352,6 +356,7 @@ export function decodeGenerationRow(bytes: Uint8Array | Buffer): DecodedGenerati
 
   return {
     modelName,
+    rawModelSlug,
     role,
     stepIndices,
     error,
