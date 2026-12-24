@@ -296,10 +296,10 @@ export function renderAuxAnalyticsCss(): string {
       tr.sn-row-click:hover .keel-row-chev { opacity: 1; }
       tr.sn-detail-open .keel-row-chev { transform: rotate(90deg); opacity: 1; color: var(--sn-label); }
       .keel-req-detail-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 14px; }
-      .keel-req-detail-grid > div { display: flex; flex-direction: column; gap: 1px; }
+      .keel-req-detail-grid > div { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
       .keel-req-detail-grid span { font: 400 10.5px/14px var(--sn-sans); color: var(--sn-label3); }
-      .keel-req-detail-grid b { font: 500 11.5px/16px var(--sn-sans); font-variant-numeric: tabular-nums; color: var(--sn-label); }
-      .keel-req-err { margin-top: 8px; padding: 6px 8px; border-radius: 6px; background: var(--sn-danger-bg); color: var(--sn-danger-ink); font: 400 11px/15px var(--sn-mono); word-break: break-word; }
+      .keel-req-detail-grid b { font: 500 11.5px/16px var(--sn-sans); font-variant-numeric: tabular-nums; color: var(--sn-label); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .keel-req-err { margin-top: 8px; padding: 6px 8px; border-radius: 6px; background: var(--sn-danger-bg); color: var(--sn-danger-ink); font: 400 11px/15px var(--sn-mono); word-break: break-word; overflow-wrap: anywhere; }
 
       .keel-only-narrow { display: none; }
       .mg-metric-val.tone-ok, .mg-mem.tone-ok, .keel-kpi-line b.tone-ok, .keel-req-sub.tone-ok, .keel-req-sub .tone-ok, .keel-req-detail-grid b.tone-ok { color: var(--sn-success); }

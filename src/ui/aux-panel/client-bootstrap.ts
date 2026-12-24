@@ -331,6 +331,7 @@ export function renderAuxClientBootstrapScript(): string {
     '    syncTrackThumb(el("req-status-seg"), ".sn-thumb", "button[aria-selected=\\"true\\"]", "reqSt", true);',
     '    syncTrackThumb(el("keel-pg-nav"), ".keel-pg-thumb", ".keel-pg-num.is-cur", "pg", true);',
     '    syncTrackThumb(el("proc-scope-seg"), ".sn-thumb", "button[aria-selected=\\"true\\"]", "procSc", true);',
+    '    syncReqColSpans();',
     '    if (dpOpen) {',
     '      const wantMulti = window.innerWidth >= 680;',
     '      if (wantMulti !== dpMulti) {',

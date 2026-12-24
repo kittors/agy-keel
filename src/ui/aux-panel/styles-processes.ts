@@ -335,6 +335,11 @@ export function renderAuxProcessesCss(): string {
         .keel-col-tok { width: 70px; }
         .keel-col-cost { width: 88px; padding-right: 8px !important; }
         .keel-only-narrow { display: block; font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .keel-req-detail-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px 10px; }
+        .keel-req-detail-grid > div { grid-column: span 2; }
+        .keel-req-detail-grid > div:nth-child(4), .keel-req-detail-grid > div:nth-child(5) { grid-column: span 3; }
+        .keel-req-detail-grid > div.keel-req-detail-acct { grid-column: 1 / -1; }
+        .keel-req-detail-grid > div.keel-req-detail-acct b { white-space: normal; overflow-wrap: anywhere; }
         .keel-req-main { max-width: 100%; }
         .keel-tier-chip { display: none; }
         .keel-size-dd { display: none; }
