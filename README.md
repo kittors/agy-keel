@@ -121,9 +121,11 @@ sha256sum -c SHA256SUMS.txt
 tar -xzf agy-keel-v0.4.0.tar.gz && cd agy-keel-v0.4.0 && sh ./install.sh
 agy plugin enable agy-keel
 
-# Option 3: Local Development Symlink
+# Option 3: Local Development Symlink / Windows Junction
 git clone https://github.com/kittors/agy-keel.git && cd agy-keel
-sh ./install.sh --link
+sh ./install.sh --link                  # macOS / Linux
+# PowerShell on Windows (no admin needed):
+# .\install.ps1 -Link                   # or .\install.ps1 for copy install
 agy plugin enable agy-keel
 ```
 
@@ -169,8 +171,10 @@ npm run pack:plugin # Build distributable .tar.gz, .zip, and SHA256SUMS.txt
 ## Uninstall
 
 ```bash
-sh ./uninstall.sh               # Remove plugin and Keel cache
+sh ./uninstall.sh               # Remove plugin and Keel cache (macOS / Linux)
 sh ./uninstall.sh --keep-config # Keep config.json and usage.sqlite for future reinstall
+# PowerShell on Windows:
+# .\uninstall.ps1               # or .\uninstall.ps1 -KeepConfig
 ```
 
 Uninstalling never touches Antigravity conversations, lossless archives (`~/.gemini/archive/`), or other plugins.

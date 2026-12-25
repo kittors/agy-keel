@@ -11,6 +11,10 @@ import {
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const MAX_TS_LINES = 400;
 
+function toPosixRel(filePath: string): string {
+  return relative(ROOT, filePath).replace(/\\/g, '/');
+}
+
 interface WalkResult {
   tsFiles: string[];
   jsFiles: string[];
@@ -61,7 +65,7 @@ const forbiddenPathRe = /\/Users\/[a-zA-Z0-9._-]+\//;
 let maxLineCount = 0;
 let maxLineFile = '';
 for (const file of tsFiles) {
-  const rel = relative(ROOT, file);
+  const rel = toPosixRel(file);
   const src = readFileSync(file, 'utf8');
   const lines = src.split('\n').length;
   if (lines > maxLineCount) {
@@ -77,10 +81,10 @@ for (const file of tsFiles) {
 }
 
 // 3. 客户端核心微壳体积红线（<= 25 KB）、全包红线（<= 160 KB）与唯一 MutationObserver 门禁
-const clientFiles = tsFiles.filter(f => relative(ROOT, f).startsWith('src/client/'));
+const clientFiles = tsFiles.filter(f => toPosixRel(f).startsWith('src/client/'));
 let observerCount = 0;
 for (const file of clientFiles) {
-  const rel = relative(ROOT, file);
+  const rel = toPosixRel(file);
   const src = readFileSync(file, 'utf8');
   const matches = src.match(/new\s+MutationObserver\b/g);
   if (matches) observerCount += matches.length;
@@ -138,9 +142,9 @@ for (const name of Object.keys(CLIENT_REMOTE_SLICE_PARTS)) {
 }
 
 // 4. UI 样式无左侧厚竖条校验 + 进程页禁止捕获阶段截断点击校验
-const uiFiles = tsFiles.filter(f => relative(ROOT, f).startsWith('src/ui/'));
+const uiFiles = tsFiles.filter(f => toPosixRel(f).startsWith('src/ui/'));
 for (const file of uiFiles) {
-  const rel = relative(ROOT, file);
+  const rel = toPosixRel(file);
   const src = readFileSync(file, 'utf8');
   if (/border-left\s*:\s*[2-9]px/i.test(src)) {
     errors.push(`Satin no-left-accent-bar violation in ${rel}`);
@@ -160,6 +164,8 @@ const requiredFiles = [
   'assets/logo.svg',
   'install.sh',
   'uninstall.sh',
+  'install.ps1',
+  'uninstall.ps1',
   'skills/keel/SKILL.md',
   'sidecars/keel/main.ts'
 ];
